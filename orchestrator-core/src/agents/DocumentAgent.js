@@ -68,7 +68,7 @@ class DocumentAgent extends BaseAgent {
 
   classify(text) {
     const t = String(text || '');
-    if (/(فاکتور|صورتحساب|invoice)/i.test(t)) return { type: 'invoice', confidence: 0.9 };
+    if (/(فاکتور|صورتحساب|invoice|\bINV[- ]?\d+)/i.test(t)) return { type: 'invoice', confidence: 0.9 };
     if (/(رسید|قبض)/.test(t)) return { type: 'receipt', confidence: 0.85 };
     if (/(قرارداد)/.test(t)) return { type: 'contract', confidence: 0.8 };
     if (/(هزینه|خرج)/.test(t)) return { type: 'expense_note', confidence: 0.75 };
@@ -89,18 +89,35 @@ class DocumentAgent extends BaseAgent {
       }
     }
 
-    const partyMatch = t.match(/(?:مشتری|خریدار|فروشنده|طرف)[:\s]+([\u0600-\u06FFa-zA-Z0-9\s]{2,40})/);
+    const party = this.extractParty(t);
     const dateMatch = t.match(/(\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{3,4}[\/]\d{1,2}[\/]\d{1,2})/);
-    const numberMatch = t.match(/(?:شماره|فاکتور)[:\s#]*([A-Za-z0-9\-]+)/);
+    const numberMatch =
+      t.match(/\b(INV[- ]?\d+)\b/i) ||
+      t.match(/(?:شماره|فاکتور)[:\s#]*([A-Za-z0-9\-]+)/i);
 
     return {
       amount,
       amountFormatted: this.formatNumber(amount),
-      party: partyMatch ? partyMatch[1].trim() : '',
+      party,
       date: dateMatch ? dateMatch[1] : '',
-      documentNumber: numberMatch ? numberMatch[1] : '',
+      documentNumber: numberMatch ? numberMatch[1].replace(/\s+/g, '') : '',
       currency: /ریال|تومان/.test(t) ? (/تومان/.test(t) ? 'IRT' : 'IRR') : 'IRR'
     };
+  }
+
+  /**
+   * فقط نام طرف — حداکثر ۳ واژه، توقف قبل از مبلغ/تاریخ/شماره
+   */
+  extractParty(t) {
+    const stop = /(?:مبلغ|جمع|تاریخ|شماره|ریال|تومان|فاکتور|total|date|amount)/i;
+    let m = t.match(/(?:مشتری|خریدار|فروشنده|طرف)[:\s]+(.+)$/i);
+    if (!m) return '';
+    let rest = m[1].trim();
+    const cut = rest.search(stop);
+    if (cut >= 0) rest = rest.slice(0, cut).trim();
+    rest = rest.replace(/[\d.,\/\-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const words = rest.split(/\s+/).filter(Boolean).slice(0, 3);
+    return words.join(' ');
   }
 
   append(record) {
@@ -118,7 +135,14 @@ class DocumentAgent extends BaseAgent {
   }
 
   toEnglishDigits(str) {
-    return String(str || '').replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+    const persian = '۰۱۲۳۴۵۶۷۸۹';
+    const arabic = '٠١٢٣٤٥٦٧٨٩';
+    return String(str || '').replace(/[۰-۹٠-٩]/g, (d) => {
+      const i = persian.indexOf(d);
+      if (i >= 0) return String(i);
+      const j = arabic.indexOf(d);
+      return j >= 0 ? String(j) : d;
+    });
   }
 
   parseAmount(v) {
