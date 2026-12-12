@@ -98,9 +98,8 @@ class DecisionEngine {
   detectIntent(text) {
     const t = String(text || '').toLowerCase();
 
-    // اعلان/یادآوری قبل از مالیات
     if (/(اعلان|نوتیف|notification|یادآوری)/.test(t)) return 'prepare_notification';
-
+    if (/(استخراج\s*سند|استخراج|مدرک|ocr|document_summary)/.test(t)) return 'document_summary';
     if (/(هزینه|خرج|پرداخت\s*هزینه|ثبت\s*هزینه)/.test(t)) return 'register_expense';
     if (/(درآمد|واریز|دریافت\s*وجه|ثبت\s*درآمد)/.test(t)) return 'register_income';
     if (/(فاکتور|صورتحساب|invoice)/.test(t)) {
