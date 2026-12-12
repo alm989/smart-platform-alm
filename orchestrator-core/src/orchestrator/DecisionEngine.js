@@ -24,9 +24,10 @@ class DecisionEngine {
       document_summary:        { capability: 'document_summary',        requiresConfirmation: false, priority: 4,  agentHint: 'document_agent' },
       request_approval:        { capability: 'request_approval',        requiresConfirmation: false, priority: 5,  agentHint: 'approval_agent' },
       audit_report:            { capability: 'audit_report',            requiresConfirmation: false, priority: 4,  agentHint: 'audit_agent' },
-      prepare_notification:    { capability: 'prepare_notification',    requiresConfirmation: true,  priority: 5,  agentHint: 'notification_agent' },
+      prepare_notification:    { capability: 'prepare_notification',    requiresConfirmation: false, priority: 5,  agentHint: 'notification_agent' },
       legal_check:             { capability: 'legal_advice',            requiresConfirmation: false, priority: 6,  agentHint: 'legal_agent' },
       legal_advice:            { capability: 'legal_advice',            requiresConfirmation: false, priority: 6,  agentHint: 'legal_agent' },
+      labor_law_check:         { capability: 'labor_law_check',         requiresConfirmation: false, priority: 6,  agentHint: 'legal_agent' },
       bank_reconcile:          { capability: 'bank_reconcile',          requiresConfirmation: false, priority: 6,  agentHint: 'bank_agent' },
       bank_status:             { capability: 'bank_status',             requiresConfirmation: false, priority: 5,  agentHint: 'bank_agent' },
       customer_status:         { capability: 'customer_status',         requiresConfirmation: false, priority: 5,  agentHint: 'customer_agent' },
@@ -55,6 +56,7 @@ class DecisionEngine {
           'مالیات ارزش افزوده را محاسبه کن',
           'گزارش مالی ماه جاری را بده',
           'وضعیت انبار را نشان بده',
+          'یک اعلان یادآوری جلسه آماده کن',
           'گزارش خرید را نشان بده'
         ]
       };
@@ -70,7 +72,7 @@ class DecisionEngine {
         intent,
         capability: mapping.capability,
         confidence: 0.4,
-        message: `ایجنت مناسب برای «${intent}» پیدا نشد.`
+        message: 'ایجنت مناسب برای «' + intent + '» پیدا نشد.'
       };
     }
 
@@ -88,13 +90,16 @@ class DecisionEngine {
       reasoning: {
         detectedIntent: intent,
         confidence,
-        explanation: `درخواست به عنوان «${intent}» با اطمینان ${Math.round(confidence * 100)}٪ شناسایی شد.`
+        explanation: 'درخواست به عنوان «' + intent + '» با اطمینان ' + Math.round(confidence * 100) + '٪ شناسایی شد.'
       }
     };
   }
 
   detectIntent(text) {
-    const t = (text || '').toLowerCase();
+    const t = String(text || '').toLowerCase();
+
+    // اعلان/یادآوری قبل از مالیات
+    if (/(اعلان|نوتیف|notification|یادآوری)/.test(t)) return 'prepare_notification';
 
     if (/(هزینه|خرج|پرداخت\s*هزینه|ثبت\s*هزینه)/.test(t)) return 'register_expense';
     if (/(درآمد|واریز|دریافت\s*وجه|ثبت\s*درآمد)/.test(t)) return 'register_income';
@@ -105,7 +110,7 @@ class DecisionEngine {
     if (/(اظهارنامه)/.test(t)) return 'tax_declaration_preview';
     if (/(ارزش\s*افزوده|vat)/.test(t)) return 'calculate_vat';
     if (/(مالیات|tax)/.test(t)) return 'check_tax';
-    if (/(حقوق|دستمزد|payroll)/.test(t)) {
+    if (/(حقوق|دستمزد|payroll)/.test(t) && !/(حقوقی)/.test(t)) {
       if (/(پرداخت|اجرا|واریز|نهایی)/.test(t)) return 'payroll_execute';
       return 'payroll_preview';
     }
@@ -122,9 +127,9 @@ class DecisionEngine {
       return 'purchase_report';
     }
     if (/(سند|مدرک|ocr|استخراج|document)/.test(t)) return 'document_summary';
-    if (/(تأیید|تایید|approval|درخواست\s*تأیید)/.test(t)) return 'request_approval';
+    if (/(تأیید|تایید|approval|درخواست\s*تأیید|سیاست\s*تأیید|سیاست\s*تایید)/.test(t)) return 'request_approval';
     if (/(ممیزی|لاگ|audit|فعالیت\s*کاربر)/.test(t)) return 'audit_report';
-    if (/(اعلان|نوتیف|notification|پیام)/.test(t)) return 'prepare_notification';
+    if (/(قرارداد\s*کار|کارگر|مرخصی)/.test(t)) return 'labor_law_check';
     if (/(قانون|حقوقی|legal|قرارداد|ماده)/.test(t)) return 'legal_check';
     if (/(بانک|تطبیق|reconcile|صورتحساب\s*بانک)/.test(t)) return 'bank_reconcile';
     if (/(مشتری|بدهکار|بستانکار|مطالبات|customer)/.test(t)) return 'customer_status';
@@ -134,13 +139,13 @@ class DecisionEngine {
 
   calculateConfidence(text, intent) {
     if (intent === 'unknown') return 0.15;
-    const t = (text || '').toLowerCase();
+    const t = String(text || '').toLowerCase();
     let score = 0.55;
     ['ثبت', 'محاسبه', 'گزارش', 'صادر', 'نمایش', 'بررسی', 'وضعیت'].forEach(w => {
       if (t.includes(w)) score += 0.08;
     });
-    if (text.length > 12 && text.length < 120) score += 0.1;
-    if (/\d/.test(text) && ['register_expense', 'register_income', 'generate_invoice', 'calculate_vat'].includes(intent)) {
+    if (text && text.length > 12 && text.length < 120) score += 0.1;
+    if (/\d/.test(String(text || '')) && ['register_expense', 'register_income', 'generate_invoice', 'calculate_vat'].includes(intent)) {
       score += 0.12;
     }
     return Math.min(0.97, Math.round(score * 100) / 100);
