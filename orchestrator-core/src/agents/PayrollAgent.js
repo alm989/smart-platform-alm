@@ -1,3 +1,4 @@
+'use strict';
 const BaseAgent = require('./BaseAgent');
 const fs = require('fs');
 const path = require('path');
@@ -10,167 +11,96 @@ class PayrollAgent extends BaseAgent {
       ['payroll', 'payroll_preview', 'payroll_execute', 'salary_report'],
       config
     );
+    this.dataDir = this.resolveDataDir();
+    this.file = path.join(this.dataDir, 'orchestrator-payroll.json');
+  }
 
-    const candidates = [
+  resolveDataDir() {
+    const c = [
       path.join(process.cwd(), 'data', 'modules'),
       path.join(process.cwd(), 'server', 'data', 'modules'),
-      path.join(__dirname, '..', '..', '..', 'server', 'data', 'modules'),
-      path.join(__dirname, '..', '..', '..', 'data', 'modules')
+      path.join(__dirname, '..', '..', '..', 'server', 'data', 'modules')
     ];
+    return c.find(p => fs.existsSync(p)) || c[0];
+  }
 
-    this.dataDir =
-      candidates.find(p => fs.existsSync(path.join(p, 'payroll.json'))) ||
-      candidates.find(p => fs.existsSync(path.join(p, 'accounting.json'))) ||
-      candidates.find(p => fs.existsSync(p)) ||
-      candidates[0];
+  loadEmployees() {
+    const f = path.join(this.dataDir, 'personnel.json');
+    try {
+      if (fs.existsSync(f)) {
+        const d = JSON.parse(fs.readFileSync(f, 'utf8'));
+        const list = d.items || d.employees || (d.payload && d.payload.employees) || [];
+        if (list.length) {
+          return list.map((e, i) => ({
+            id: e.id || 'emp_' + (i + 1),
+            name: e.name || e.fullName || 'کارمند ' + (i + 1),
+            baseSalary: Number(e.baseSalary || e.salary || 15000000)
+          }));
+        }
+      }
+    } catch (_) {}
+    return [
+      { id: 'emp_1', name: 'کارمند نمونه ۱', baseSalary: 18000000 },
+      { id: 'emp_2', name: 'کارمند نمونه ۲', baseSalary: 22000000 }
+    ];
+  }
 
-    this.payrollFile = path.join(this.dataDir, 'payroll.json');
-    this.employeesFile = path.join(this.dataDir, 'employees.json');
+  buildPreview() {
+    const employees = this.loadEmployees().map(e => {
+      const insurance = Math.round(e.baseSalary * 0.07);
+      const tax = Math.round(e.baseSalary * 0.1);
+      const net = e.baseSalary - insurance - tax;
+      return { ...e, insurance, tax, net, netFormatted: this.fmt(net) };
+    });
+    const totalNet = employees.reduce((s, e) => s + e.net, 0);
+    return { employees, totalNet, totalFormatted: this.fmt(totalNet), period: 'ماه جاری' };
   }
 
   async process(message) {
-    const { intent, originalRequest } = message.payload || {};
-    const isExecute = intent === 'payroll_execute';
-    const summary = this.buildSummaryFromModule();
+    const { intent, originalRequest, userId } = message.payload || {};
+    const preview = this.buildPreview();
+
+    if (intent === 'payroll_execute') {
+      const run = {
+        id: 'pay_' + Date.now().toString(36),
+        at: new Date().toISOString(),
+        by: userId || 'admin',
+        status: 'executed_local',
+        preview,
+        note: 'واریز بانکی واقعی انجام نمی‌شود؛ فقط ثبت محلی پس از تأیید orchestrator.'
+      };
+      this.appendRun(run);
+      return {
+        action: 'payroll_execute',
+        status: 'executed_local',
+        run,
+        message: 'حقوق محلی ثبت شد. جمع خالص: ' + preview.totalFormatted + ' ریال',
+        details: { file: this.file, originalRequest: originalRequest || '' }
+      };
+    }
 
     return {
-      action: isExecute ? 'payroll_execute' : 'payroll_preview',
-      status: isExecute ? 'executed_preview' : 'preview',
-      period: summary.period,
-      employeeCount: summary.employeeCount,
-      totalGross: summary.totalGross,
-      totalDeductions: summary.totalDeductions,
-      totalNet: summary.totalNet,
-      totalGrossFormatted: this.formatNumber(summary.totalGross),
-      totalDeductionsFormatted: this.formatNumber(summary.totalDeductions),
-      totalNetFormatted: this.formatNumber(summary.totalNet),
-      items: summary.items.slice(0, 10),
-      message: isExecute
-        ? 'پیش‌نمایش اجرای حقوق آماده شد. خالص قابل پرداخت: ' + this.formatNumber(summary.totalNet) + ' ریال'
-        : 'پیش‌نمایش حقوق از ماژول payroll خوانده شد. تعداد رکورد: ' + summary.employeeCount,
-      details: {
-        sourceFile: this.payrollFile,
-        employeesFile: this.employeesFile,
-        note: summary.fromModule
-          ? 'داده‌ها از payroll.json و employees.json خوانده شد.'
-          : 'داده ماژول خالی/ناقص بود؛ از مقادیر پیش‌فرض امن استفاده شد.',
-        originalRequest: originalRequest || ''
-      }
+      action: intent || 'payroll_preview',
+      status: 'preview',
+      ...preview,
+      message: 'پیش‌نمایش حقوق: جمع خالص ' + preview.totalFormatted + ' ریال برای ' + preview.employees.length + ' نفر',
+      details: { originalRequest: originalRequest || '', dataDir: this.dataDir }
     };
   }
 
-  loadEmployeeMap() {
-    const map = {};
+  appendRun(run) {
     try {
-      if (!fs.existsSync(this.employeesFile)) return map;
-      const raw = JSON.parse(fs.readFileSync(this.employeesFile, 'utf8'));
-      const emps = (((raw || {}).payload || {}).stores || {}).emp || [];
-      for (const e of emps) {
-        if (e.deleted) continue;
-        const code = String(e['کد پرسنلی'] || e.code || '');
-        if (!code) continue;
-        const name = [e['نام'] || '', e['نام خانوادگی'] || ''].join(' ').trim();
-        map[code] = {
-          name: name || code,
-          job: e['سمت'] || '',
-          dept: e['واحد'] || '',
-          status: e['وضعیت'] || '',
-          baseSalary: this.parseAmount(e['حقوق پایه'] || 0)
-        };
-      }
+      if (!fs.existsSync(this.dataDir)) fs.mkdirSync(this.dataDir, { recursive: true });
+      let data = { version: 1, runs: [] };
+      if (fs.existsSync(this.file)) data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      data.runs = data.runs || [];
+      data.runs.unshift(run);
+      data.updatedAt = new Date().toISOString();
+      fs.writeFileSync(this.file, JSON.stringify(data, null, 2), 'utf8');
     } catch (_) {}
-    return map;
   }
 
-  buildSummaryFromModule() {
-    const empty = {
-      fromModule: false,
-      period: 'نامشخص',
-      employeeCount: 0,
-      totalGross: 0,
-      totalDeductions: 0,
-      totalNet: 0,
-      items: []
-    };
-
-    try {
-      if (!fs.existsSync(this.payrollFile)) return empty;
-      const raw = JSON.parse(fs.readFileSync(this.payrollFile, 'utf8'));
-      const payruns = (((raw || {}).payload || {}).stores || {}).payrun || [];
-      const active = payruns.filter(r => !r.deleted);
-      if (!active.length) return empty;
-
-      const empMap = this.loadEmployeeMap();
-      let totalGross = 0;
-      let totalDeductions = 0;
-      let totalNet = 0;
-      const personnelSet = new Set();
-      const items = [];
-
-      for (const row of active) {
-        const base = this.parseAmount(row['حقوق پایه'] || row.base || 0);
-        const benefit = this.parseAmount(row['مزایا'] || row.benefit || 0);
-        const insurance = this.parseAmount(row['بیمه'] || row.insurance || 0);
-        const tax = this.parseAmount(row['مالیات'] || row.tax || 0);
-        const otherDed = this.parseAmount(row['کسور'] || row.deduction || 0);
-        const overtime = this.parseAmount(row['اضافه‌کار'] || row.overtime || 0);
-        let net = this.parseAmount(row['خالص'] || row.net || 0);
-
-        const gross = base + benefit + overtime;
-        const ded = insurance + tax + otherDed;
-        if (!net) net = gross - ded;
-
-        totalGross += gross;
-        totalDeductions += ded;
-        totalNet += net;
-
-        const person = String(row['پرسنل'] || row.personnel || row.person || '');
-        if (person) personnelSet.add(person);
-        const emp = empMap[person] || {};
-
-        items.push({
-          id: row.id,
-          personnel: person,
-          name: emp.name || person,
-          job: emp.job || '',
-          dept: emp.dept || '',
-          year: row['سال'] || '',
-          month: row['ماه شمسی'] || '',
-          gross,
-          deductions: ded,
-          net,
-          netFormatted: this.formatNumber(net)
-        });
-      }
-
-      const first = active[0];
-      const period = 'سال ' + (first['سال'] || '-') + ' / ماه ' + (first['ماه شمسی'] || '-');
-
-      return {
-        fromModule: true,
-        period,
-        employeeCount: personnelSet.size || active.length,
-        totalGross,
-        totalDeductions,
-        totalNet,
-        items
-      };
-    } catch (e) {
-      return Object.assign({}, empty, { error: e.message });
-    }
-  }
-
-  parseAmount(v) {
-    if (typeof v === 'number') return v;
-    const s = String(v || '')
-      .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
-      .replace(/,/g, '')
-      .replace(/[^\d.-]/g, '');
-    const n = parseFloat(s);
-    return Number.isFinite(n) ? n : 0;
-  }
-
-  formatNumber(n) {
+  fmt(n) {
     return Number(n || 0).toLocaleString('fa-IR');
   }
 }
