@@ -114,8 +114,8 @@ class DecisionEngine {
       return 'payroll_preview';
     }
     if (/(جریان\s*نقد|نقدینگی|cash\s*flow|موجودی\s*نقد)/.test(t)) return 'cashflow_report';
-    if (/(گزارش\s*مالی|سود\s*و\s*زیان|ترازنامه|report)/.test(t)) return 'report_financial';
-    if (/(انبار|موجودی|کالا|stock|inventory)/.test(t) && !/(خرید|تأمین|سفارش\s*خرید)/.test(t)) {
+    if (/(گزارش\s*مالی|سود\s*و\s*زیان|ترازنامه)/.test(t)) return 'report_financial';
+    if (/(انبار|موجودی\s*کالا|کالا|stock|inventory)/.test(t) && !/(خرید|تأمین|سفارش\s*خرید)/.test(t)) {
       if (/(کم|هشدار|پایین|کمبود)/.test(t)) return 'low_stock_alert';
       return 'inventory_report';
     }
@@ -130,7 +130,11 @@ class DecisionEngine {
     if (/(ممیزی|لاگ|audit|فعالیت\s*کاربر)/.test(t)) return 'audit_report';
     if (/(قرارداد\s*کار|کارگر|مرخصی)/.test(t)) return 'labor_law_check';
     if (/(قانون|حقوقی|legal|قرارداد|ماده)/.test(t)) return 'legal_check';
-    if (/(بانک|تطبیق|reconcile|صورتحساب\s*بانک)/.test(t)) return 'bank_reconcile';
+
+    // بانک: تطبیق جدا از وضعیت/موجودی
+    if (/(تطبیق|reconcile|مغایرت|صورتحساب\s*بانک)/.test(t)) return 'bank_reconcile';
+    if (/(بانک|موجودی\s*بانک|bank)/.test(t)) return 'bank_status';
+
     if (/(مشتری|بدهکار|بستانکار|مطالبات|customer)/.test(t)) return 'customer_status';
 
     return 'unknown';
