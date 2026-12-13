@@ -1,8 +1,13 @@
-﻿node_modules/
+node_modules/
 server/data/
 server/backups/
+server/logs/
+_archive_cleanup_*/
 *.bak*
 *.bak-*
 .DS_Store
 *.zip
 smart-platform-*.zip
+*.log
+.thumbs
+Thumbs.db
