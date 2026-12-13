@@ -1,0 +1,26 @@
+{
+  "port": 8787,
+  "host": "127.0.0.1",
+  "publicDir": "public",
+  "dataDir": "data",
+  "backupDir": "backups",
+  "sessionHours": 12,
+  "maxBodyMb": 8,
+  "backupRetainDays": 30,
+  "dailyBackupHour": 2,
+  "jwtSecret": "CHANGE-ME-TO-RANDOM-32-CHARS-MINIMUM",
+  "defaultAdmin": {
+    "user": "admin",
+    "pass": "CHANGE-ME",
+    "name": "مدیر",
+    "role": "admin"
+  },
+  "orchestrator": {
+    "requireAuth": true,
+    "writeRoles": ["admin", "ceo", "manager"],
+    "readRoles": ["admin", "ceo", "manager", "user"],
+    "confirmRoles": ["admin", "ceo", "manager"],
+    "rateLimitPerMin": 40,
+    "confirmRateLimitPerMin": 20
+  }
+}
