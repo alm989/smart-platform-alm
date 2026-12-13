@@ -4,15 +4,33 @@ const fs = require('fs');
 const path = require('path');
 
 /**
- * خواندن یکپارچه فایل‌های data/modules برای اتصال عمیق ایجنت‌ها
+ * خواندن/نوشتن یکپارچه data/modules — فقط مسیر canonical
+ * جلوگیری از server/server/data
  */
-function resolveDataDir() {
-  const c = [
-    path.join(process.cwd(), 'data', 'modules'),
+function candidateDirs() {
+  return [
     path.join(process.cwd(), 'server', 'data', 'modules'),
+    path.join(process.cwd(), 'data', 'modules'),
     path.join(__dirname, '..', '..', '..', 'server', 'data', 'modules')
   ];
-  return c.find((p) => fs.existsSync(p)) || c[0];
+}
+
+function resolveDataDir() {
+  const c = candidateDirs();
+  const found = c.find((p) => fs.existsSync(p));
+  return found || c[0];
+}
+
+function assertDataRoot() {
+  const dir = resolveDataDir();
+  const normalized = path.normalize(dir).replace(/\\/g, '/');
+  if (/server\/server\//i.test(normalized)) {
+    throw new Error('مسیر داده نامعتبر است (server/server/...). از server/data استفاده کنید.');
+  }
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  return dir;
 }
 
 function readModule(name, dataDir) {
@@ -24,6 +42,45 @@ function readModule(name, dataDir) {
   } catch (_) {
     return null;
   }
+}
+
+function writeModule(name, data, dataDir) {
+  const dir = assertDataRoot();
+  const targetDir = dataDir || dir;
+  if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+  const f = path.join(targetDir, name);
+  const payload = Object.assign({}, data, {
+    updatedAt: new Date().toISOString()
+  });
+  fs.writeFileSync(f, JSON.stringify(payload, null, 2), 'utf8');
+  return { success: true, filePath: f };
+}
+
+/**
+ * پیش‌نویس سند برای تأیید بعدی در ماژول مقصد
+ * فایل: orchestrator-drafts.json
+ */
+function appendDraft(draft) {
+  const dir = assertDataRoot();
+  const file = path.join(dir, 'orchestrator-drafts.json');
+  let data = { version: 1, items: [] };
+  try {
+    if (fs.existsSync(file)) data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (_) {}
+  data.items = data.items || [];
+  const row = Object.assign(
+    {
+      id: 'draft_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      status: 'draft',
+      createdAt: new Date().toISOString()
+    },
+    draft
+  );
+  data.items.unshift(row);
+  data.version = (data.version || 0) + 1;
+  data.updatedAt = new Date().toISOString();
+  fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+  return { success: true, draft: row, filePath: file };
 }
 
 function sumField(arr, field) {
@@ -57,6 +114,7 @@ function financialSnapshot(dataDir) {
   const bank = readModule('bank.json', dir);
   const cash = readModule('cashbox.json', dir);
   const accounting = readModule('accounting.json', dir);
+  const drafts = readModule('orchestrator-drafts.json', dir);
 
   let salesTotal = 0;
   if (sales) {
@@ -85,13 +143,14 @@ function financialSnapshot(dataDir) {
     voucherCount = accounting.stores.voucher.filter((v) => !v.deleted).length;
   }
 
-  const income = incomeOrch || salesTotal || 320000000;
+  const income = incomeOrch || salesTotal || 0;
   const expense = expenseTotal || purchaseTotal || 0;
 
   return {
     dataDir: dir,
     expenseTotal: expense,
     incomeTotal: income,
+    net: income - expense,
     salesTotal,
     purchaseTotal,
     bankBalance: bankBal,
@@ -99,6 +158,7 @@ function financialSnapshot(dataDir) {
     liquid: bankBal + cashBal,
     expenseCount: items.filter((i) => i.type === 'expense' || !i.type).length,
     voucherCount,
+    draftCount: (drafts && drafts.items && drafts.items.length) || 0,
     recentExpenses: items.slice(0, 8),
     sources: {
       expenses: !!expensesFile.items,
@@ -106,14 +166,18 @@ function financialSnapshot(dataDir) {
       purchase: !!purchase,
       bank: !!bank,
       cash: !!cash,
-      accounting: !!accounting
+      accounting: !!accounting,
+      drafts: !!drafts
     }
   };
 }
 
 module.exports = {
   resolveDataDir,
+  assertDataRoot,
   readModule,
+  writeModule,
+  appendDraft,
   extractList,
   sumField,
   financialSnapshot
