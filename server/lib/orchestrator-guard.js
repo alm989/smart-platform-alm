@@ -3,11 +3,9 @@
 /**
  * محافظ APIهای /api/orchestrator/*
  * - JWT اجباری (مگر config.orchestrator.requireAuth === false)
- * - نقش‌های مجاز برای عملیات حساس
- * - rate limit ساده در حافظه
+ * - نقش‌های مجاز برای خواندن / نوشتن / confirm
+ * - rate limit عمومی + جدا برای confirm
  */
-const crypto = require('crypto');
-
 const buckets = new Map();
 
 function rateLimit(key, limit = 40, windowMs = 60000) {
@@ -21,48 +19,82 @@ function rateLimit(key, limit = 40, windowMs = 60000) {
   return b.count <= limit;
 }
 
-/**
- * @param {object} opts
- * @param {object|null} opts.session - از tokenGet(req)
- * @param {string} opts.pathname
- * @param {string} opts.method
- * @param {object} opts.cfg - config.json
- * @param {string} opts.ip
- */
+function roleAllowed(role, list) {
+  if (!role) return false;
+  if (role === 'admin' || role === 'ceo') return true;
+  return Array.isArray(list) && list.indexOf(role) >= 0;
+}
+
 function checkOrchestratorAccess(opts) {
   const { session, pathname, method, cfg, ip } = opts;
   const orchCfg = (cfg && cfg.orchestrator) || {};
-  const requireAuth = orchCfg.requireAuth !== false; // پیش‌فرض: روشن
+  // پیش‌فرض امن: requireAuth روشن مگر صریحاً false
+  const requireAuth = orchCfg.requireAuth !== false;
 
   const ipKey = String(ip || 'unknown');
-  if (!rateLimit('orch:' + ipKey, orchCfg.rateLimitPerMin || 60, 60000)) {
+  const userKey = (session && session.user) || 'anon';
+
+  if (!rateLimit('orch:' + ipKey, orchCfg.rateLimitPerMin || 40, 60000)) {
     return { ok: false, code: 429, error: 'تعداد درخواست orchestrator زیاد است. کمی صبر کنید.' };
   }
 
+  const isConfirm = pathname.indexOf('/confirm') >= 0 && method === 'POST';
+  const isRequest = pathname.indexOf('/request') >= 0 && method === 'POST';
+  const isWrite = isConfirm || isRequest;
+
+  if (isConfirm) {
+    const cLimit = orchCfg.confirmRateLimitPerMin || 20;
+    if (!rateLimit('orch-confirm:' + ipKey + ':' + userKey, cLimit, 60000)) {
+      return { ok: false, code: 429, error: 'تعداد تأیید بیش از حد مجاز است.' };
+    }
+  }
+
   if (!requireAuth) {
-    return { ok: true, userId: (session && session.user) || 'admin', role: (session && session.role) || 'admin', relaxed: true };
+    return {
+      ok: true,
+      userId: (session && session.user) || 'admin',
+      role: (session && session.role) || 'admin',
+      relaxed: true
+    };
   }
 
   if (!session || !session.user) {
-    return { ok: false, code: 401, error: 'برای دسترسی به Orchestrator باید وارد شوید (Bearer token).' };
+    return {
+      ok: false,
+      code: 401,
+      error: 'برای دسترسی به Orchestrator باید وارد شوید (Bearer token).'
+    };
   }
 
   const role = session.role || 'user';
   const writeRoles = orchCfg.writeRoles || ['admin', 'ceo', 'manager'];
   const readRoles = orchCfg.readRoles || ['admin', 'ceo', 'manager', 'user'];
+  const confirmRoles = orchCfg.confirmRoles || writeRoles;
 
-  const isWrite =
-    method === 'POST' &&
-    (pathname.indexOf('/confirm') >= 0 || pathname.indexOf('/request') >= 0);
-
-  const allowed = isWrite ? writeRoles : readRoles;
-  if (allowed.indexOf(role) < 0 && role !== 'admin' && role !== 'ceo') {
-    return { ok: false, code: 403, error: 'نقش شما مجاز به این عملیات Orchestrator نیست.' };
-  }
-
-  // confirm فقط نقش‌های write
-  if (pathname.indexOf('/confirm') >= 0 && writeRoles.indexOf(role) < 0 && role !== 'admin') {
-    return { ok: false, code: 403, error: 'تأیید عملیات مالی فقط برای نقش‌های مجاز است.' };
+  if (isConfirm) {
+    if (!roleAllowed(role, confirmRoles)) {
+      return {
+        ok: false,
+        code: 403,
+        error: 'تأیید عملیات مالی فقط برای نقش‌های مجاز (admin/ceo/manager) است.'
+      };
+    }
+  } else if (isWrite) {
+    if (!roleAllowed(role, writeRoles)) {
+      return {
+        ok: false,
+        code: 403,
+        error: 'ارسال درخواست Orchestrator برای نقش شما مجاز نیست.'
+      };
+    }
+  } else {
+    if (!roleAllowed(role, readRoles)) {
+      return {
+        ok: false,
+        code: 403,
+        error: 'مشاهده وضعیت Orchestrator برای نقش شما مجاز نیست.'
+      };
+    }
   }
 
   return {
