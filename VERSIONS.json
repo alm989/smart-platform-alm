@@ -1,19 +1,20 @@
 {
   "schema": 1,
-  "updatedAt": "2026-11-15",
+  "updatedAt": "2026-12-13",
   "platform": "smart-platform-alm",
   "title": "سامانه یکپارچه هوشمند مالی و اداری",
   "components": {
-    "server": "1.2.1",
+    "server": "1.6.0",
     "server-bridge": "1.6",
     "core": "3.1",
-    "suite-facilities": "1.0"
+    "suite-facilities": "1.0",
+    "orchestrator-core": "2.2.0"
   },
   "modules": {
-    "suite": "3.1",
+    "suite": "3.2",
     "cashbox": "2.1",
     "bank": "2.1",
-    "accounting": "2.0",
+    "accounting": "2.1",
     "sales": "2.0",
     "purchase": "2.0",
     "warehouse": "2.0",
@@ -30,7 +31,7 @@
     "projects": "2.0",
     "fleet": "2.0",
     "secretariat": "2.0",
-    "secretary": "2.0",
+    "secretary": "2.1",
     "correspondence": "2.0",
     "archive": "2.0",
     "assistant": "2.0",
@@ -42,6 +43,7 @@
     "filehub": "2.0",
     "ceo": "2.0",
     "manager": "2.0",
-    "sysadmin": "2.0"
+    "sysadmin": "2.0",
+    "orchestrator": "2.2.0"
   }
 }
