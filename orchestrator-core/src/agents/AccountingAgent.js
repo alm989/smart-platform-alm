@@ -4,10 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const BaseAgent = require('./BaseAgent');
 const { appendExpenseVoucher } = require('./AccountingJournalMixin');
+const { appendDraft, assertDataRoot } = require('../lib/ModuleData');
 
-/**
- * AccountingAgent - ثبت هزینه/درآمد + ذخیره orchestrator + voucher در accounting.json
- */
 class AccountingAgent extends BaseAgent {
   constructor(config = {}) {
     super(
@@ -17,17 +15,9 @@ class AccountingAgent extends BaseAgent {
       config
     );
 
-    const candidates = [
-      path.join(process.cwd(), 'data', 'modules'),
-      path.join(process.cwd(), 'server', 'data', 'modules'),
-      path.join(__dirname, '..', '..', '..', 'server', 'data', 'modules')
-    ];
-    this.dataDir = candidates.find((p) => fs.existsSync(p)) || candidates[0];
+    this.dataDir = assertDataRoot();
     this.expensesFile = path.join(this.dataDir, 'orchestrator-expenses.json');
     this.accountingFile = path.join(this.dataDir, 'accounting.json');
-
-    console.log('[AccountingAgent] dataDir =', this.dataDir);
-    console.log('[AccountingAgent] accountingFile exists =', fs.existsSync(this.accountingFile));
   }
 
   async process(message) {
@@ -36,13 +26,8 @@ class AccountingAgent extends BaseAgent {
     const text = payload.originalRequest || '';
     const userId = payload.userId || 'admin';
 
-    if (intent === 'register_income') {
-      return this.registerIncome(text, userId);
-    }
-    if (intent === 'journal_entry') {
-      return this.registerExpense(text, userId);
-    }
-    // generate_invoice در InvoiceAgent اصلی است؛ اینجا فقط fallback ساده
+    if (intent === 'register_income') return this.registerIncome(text, userId);
+    if (intent === 'journal_entry') return this.registerExpense(text, userId);
     if (intent === 'generate_invoice') {
       return {
         action: 'generate_invoice',
@@ -58,8 +43,8 @@ class AccountingAgent extends BaseAgent {
     const amount = this.extractAmount(text);
     const description = this.extractDescription(text);
     const confidence = this.estimateConfidence(text, amount, description);
-
     const now = new Date();
+
     const record = {
       id: 'acc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
       type: 'expense',
@@ -90,7 +75,22 @@ class AccountingAgent extends BaseAgent {
       journalResult = { success: false, error: e.message };
     }
 
-    // سازگاری با خروجی قبلی accountingModule
+    let draftResult = { success: false };
+    try {
+      draftResult = appendDraft({
+        module: 'accounting',
+        kind: 'expense_voucher',
+        amount,
+        description,
+        userId,
+        sourceId: record.id,
+        voucherId: journalResult.voucherId || null,
+        status: journalResult.success ? 'posted_temp' : 'draft'
+      });
+    } catch (e) {
+      draftResult = { success: false, error: e.message };
+    }
+
     const accountingModule = journalResult.success
       ? {
           success: true,
@@ -101,33 +101,23 @@ class AccountingAgent extends BaseAgent {
         }
       : { success: false, error: journalResult.error || 'journal_failed' };
 
-    const reasoning = [
-      '۱. دریافت درخواست کاربر',
-      '۲. نوع عملیات: هزینه',
-      '۳. مبلغ استخراج‌شده: ' + amount,
-      '۴. شرح استخراج‌شده: ' + description,
-      '۵. سطح اطمینان: ' + Math.round(confidence * 100) + '٪',
-      orchSave.success
-        ? '۶. ذخیره در orchestrator-expenses.json موفق'
-        : '۶. ذخیره orchestrator ناموفق',
-      accountingModule.success
-        ? '۷. اتصال به accounting.json موفق'
-        : '۷. اتصال به accounting.json ناموفق'
-    ];
-
     return {
       action: 'register_expense',
       status: amount > 0 && orchSave.success ? 'saved' : 'error',
       confidence,
-      reasoning,
       record,
       saveResult: {
         orchestrator: orchSave,
-        accountingModule
+        accountingModule,
+        draft: draftResult
       },
       message:
         amount > 0
-          ? 'هزینه به مبلغ ' + record.amountFormatted + ' ریال ثبت شد. (اطمینان: ' + Math.round(confidence * 100) + '٪)'
+          ? 'هزینه به مبلغ ' +
+            record.amountFormatted +
+            ' ریال ثبت شد. (اطمینان: ' +
+            Math.round(confidence * 100) +
+            '٪)'
           : 'مبلغ معتبر استخراج نشد.',
       moduleTarget: 'accounting.html'
     };
@@ -152,6 +142,16 @@ class AccountingAgent extends BaseAgent {
       createdAt: now.toISOString()
     };
     const orchSave = this.saveExpenseRecord(record);
+    try {
+      appendDraft({
+        module: 'accounting',
+        kind: 'income',
+        amount,
+        description,
+        userId,
+        sourceId: record.id
+      });
+    } catch (_) {}
     return {
       action: 'register_income',
       status: orchSave.success ? 'saved' : 'error',
@@ -203,7 +203,6 @@ class AccountingAgent extends BaseAgent {
     t = t.replace(/یک\s*/g, ' ');
     t = t.replace(/هزینه|خرج|ثبت\s*کن|بزن|اضافه\s*کن/g, ' ');
     t = t.replace(/\d+([.,]\d+)?\s*(میلیون|هزار)?\s*(تومان|ریال)?/g, ' ');
-    t = t.replace(/[۰-۹]+([.,][۰-۹]+)?\s*(میلیون|هزار)?\s*(تومان|ریال)?/g, ' ');
     t = t.replace(/تومانی|ریالی/g, ' ');
     t = t.replace(/برای\s+/g, ' ');
     t = t.replace(/\s+/g, ' ').trim();
@@ -218,33 +217,6 @@ class AccountingAgent extends BaseAgent {
     if (description && description !== 'هزینه عمومی' && description.length > 3) c += 0.15;
     if (/(ثبت|هزینه|خرید)/.test(String(text || ''))) c += 0.05;
     return Math.min(0.99, Math.round(c * 100) / 100);
-  }
-
-  toEnglishDigits(str) {
-    const persian = '۰۱۲۳۴۵۶۷۸۹';
-    const arabic = '٠١٢٣٤٥٦٧٨٩';
-    return String(str || '').replace(/[۰-۹٠-٩]/g, (d) => {
-      const i = persian.indexOf(d);
-      if (i >= 0) return String(i);
-      const j = arabic.indexOf(d);
-      return j >= 0 ? String(j) : d;
-    });
-  }
-
-  formatAmount(n) {
-    return Number(n || 0).toLocaleString('fa-IR');
-  }
-
-  getPersianDate(date = new Date()) {
-    try {
-      return new Intl.DateTimeFormat('fa-IR', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-      }).format(date);
-    } catch (_) {
-      return date.toISOString().slice(0, 10);
-    }
   }
 }
 
