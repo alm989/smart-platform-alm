@@ -1,5 +1,5 @@
 {
-  "version": "3.6.0-deep-modules",
+  "version": "3.7.0-grok-guarded",
   "safe_mode": true,
   "provider": "mock",
   "network_enabled": false,
@@ -8,6 +8,11 @@
   "human_approval_required": true,
   "maximum_permission_level": "L1",
   "max_workers": 1,
+  "xai": {
+    "base_url": "https://api.x.ai/v1",
+    "model": "grok-2-latest",
+    "timeout_seconds": 45
+  },
   "suite_bridge": {
     "enabled": false,
     "base_url": "http://127.0.0.1:8787",
