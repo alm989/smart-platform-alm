@@ -1,7 +1,6 @@
 """
-Optional localhost-only bridge to smart-platform-alm Suite.
-Disabled unless settings.suite_bridge.enabled and network_enabled are true.
-Never stores passwords on disk; JWT stays in memory for the session.
+پل اختیاری فقط-localhost به Suite.
+رمز روی دیسک ذخیره نمی‌شود؛ JWT در حافظه نشست می‌ماند.
 """
 from __future__ import annotations
 
@@ -31,15 +30,13 @@ class SuiteBridge:
             raise SuiteBridgeError("میزبان Suite مجاز نیست: " + host)
 
     def _request(self, method, path, token=None, body=None, skip_jwt=False):
-        if not self.enabled and path not in ("/api/health", "/api/auth/login"):
-            # health/login helpers may use temporary enabled settings from GUI
-            pass
-        if path not in ("/api/health",) and not self.enabled:
-            if path != "/api/auth/login":
-                raise SuiteBridgeError("پل Suite در تنظیمات خاموش است")
-        if self.require_jwt and not token and not skip_jwt and path not in (
-            "/api/health",
-            "/api/auth/login",
+        if path not in ("/api/health", "/api/auth/login") and not self.enabled:
+            raise SuiteBridgeError("پل Suite در تنظیمات خاموش است")
+        if (
+            self.require_jwt
+            and not token
+            and not skip_jwt
+            and path not in ("/api/health", "/api/auth/login")
         ):
             raise SuiteBridgeError("توکن JWT لازم است")
         url = self.base_url + path
@@ -67,13 +64,11 @@ class SuiteBridge:
         host = urlparse(self.base_url).hostname or ""
         if host not in self.allow_hosts:
             raise SuiteBridgeError("میزبان Suite مجاز نیست")
-        url = self.base_url + "/api/health"
-        req = Request(url, method="GET")
+        req = Request(self.base_url + "/api/health", method="GET")
         with urlopen(req, timeout=10) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def login(self, user, password, pin=""):
-        """Obtain JWT from Suite. Password is not stored."""
         body = {"user": user, "pass": password}
         if pin is not None and str(pin).strip() != "":
             body["pin"] = str(pin).strip()
@@ -81,6 +76,12 @@ class SuiteBridge:
 
     def status(self, token):
         return self._request("GET", "/api/orchestrator/status", token=token)
+
+    def dashboard(self, token):
+        return self._request("GET", "/api/orchestrator/dashboard", token=token)
+
+    def audit(self, token):
+        return self._request("GET", "/api/orchestrator/audit", token=token)
 
     def request_text(self, token, text, user_id="admin"):
         return self._request(

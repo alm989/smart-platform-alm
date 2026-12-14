@@ -1,5 +1,5 @@
 {
-  "version": "3.2.0-gui",
+  "version": "3.3.0-modules",
   "safe_mode": true,
   "provider": "mock",
   "network_enabled": false,
