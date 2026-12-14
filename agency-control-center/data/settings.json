@@ -1,5 +1,5 @@
 {
-  "version": "3.7.1-approved-secure",
+  "version": "3.8.0-release-candidate",
   "safe_mode": true,
   "provider": "xai",
   "network_enabled": true,
@@ -14,7 +14,7 @@
     "timeout_seconds": 45
   },
   "suite_bridge": {
-    "enabled": false,
+    "enabled": true,
     "base_url": "http://127.0.0.1:8787",
     "allow_hosts": ["127.0.0.1", "localhost"],
     "require_jwt": true,

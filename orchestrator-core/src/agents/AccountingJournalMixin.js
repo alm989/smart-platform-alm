@@ -1,23 +1,19 @@
 const fs = require('fs');
 const path = require('path');
 
-/**
- * نوشتن سند حسابداری ساده در accounting.json → payload.stores.voucher
- * ساختار سازگار با ماژول حسابداری فعلی پروژه
- */
 function resolveAccountingFile() {
   const candidates = [
     path.join(process.cwd(), 'data', 'modules', 'accounting.json'),
     path.join(process.cwd(), 'server', 'data', 'modules', 'accounting.json'),
     path.join(__dirname, '..', '..', '..', 'server', 'data', 'modules', 'accounting.json')
   ];
-  return candidates.find(p => fs.existsSync(p)) || candidates[1];
+  return candidates.find((p) => fs.existsSync(p)) || candidates[1];
 }
 
 function parseAmount(v) {
   if (typeof v === 'number') return v;
   const s = String(v || '')
-    .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
     .replace(/,/g, '')
     .replace(/[^\d.-]/g, '');
   const n = parseFloat(s);
@@ -36,60 +32,106 @@ function toJalaliApprox(d = new Date()) {
   }
 }
 
-/**
- * ثبت هزینه به صورت سند دو طرفه:
- * بدهکار هزینه / بستانکار صندوق یا بانک
- */
+function loadRaw(file) {
+  if (!fs.existsSync(file)) {
+    return { version: 1, payload: { version: 3, stores: { voucher: [], code: [] } } };
+  }
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function saveVoucher(file, raw, voucher, userId) {
+  if (!raw.payload) raw.payload = {};
+  if (!raw.payload.stores) raw.payload.stores = {};
+  if (!Array.isArray(raw.payload.stores.voucher)) raw.payload.stores.voucher = [];
+  raw.payload.stores.voucher.unshift(voucher);
+  raw.updatedAt = new Date().toISOString();
+  raw.updatedBy = userId || 'admin';
+  raw.version = (raw.version || 0) + 1;
+  fs.writeFileSync(file, JSON.stringify(raw, null, 2), 'utf8');
+  return {
+    success: true,
+    file,
+    voucherId: voucher.id,
+    number: voucher['شماره'],
+    totalVouchers: raw.payload.stores.voucher.length
+  };
+}
+
+/** هزینه: بدهکار 6101 / بستانکار 1101 */
 function appendExpenseVoucher({ amount, description, userId, creditAccount = '1101', debitAccount = '6101' }) {
   const file = resolveAccountingFile();
   const amt = parseAmount(amount);
   if (!amt || amt <= 0) return { success: false, error: 'invalid_amount' };
-
   let raw;
   try {
-    raw = fs.existsSync(file)
-      ? JSON.parse(fs.readFileSync(file, 'utf8'))
-      : { version: 1, payload: { stores: { voucher: [] } } };
+    raw = loadRaw(file);
   } catch (e) {
     return { success: false, error: e.message };
   }
-
-  if (!raw.payload) raw.payload = {};
-  if (!raw.payload.stores) raw.payload.stores = {};
-  if (!Array.isArray(raw.payload.stores.voucher)) raw.payload.stores.voucher = [];
-
   const now = new Date();
   const id = 'vch_' + Date.now().toString(36);
-  const number = String((raw.payload.stores.voucher.length || 0) + 1);
-
+  const number = String((raw.payload.stores.voucher || []).length + 1);
   const voucher = {
     id,
     at: now.toISOString(),
     by: userId || 'admin',
     deleted: false,
-    'شماره': number,
-    'تاریخ': toJalaliApprox(now),
-    'نوع': 'عمومی',
-    'وضعیت': 'موقت',
-    'شرح': description || 'ثبت از orchestrator',
-    'بدهکار': String(amt),
-    'بستانکار': String(amt),
+    شماره: number,
+    تاریخ: toJalaliApprox(now),
+    نوع: 'عمومی',
+    وضعیت: 'موقت',
+    شرح: description || 'هزینه از orchestrator',
+    بدهکار: String(amt),
+    بستانکار: String(amt),
     'کد حساب': debitAccount + '، ' + creditAccount,
     'ردیف‌ها': [
-      { code: debitAccount, desc: 'هزینه', debit: amt, credit: 0 },
-      { code: creditAccount, desc: 'صندوق/بانک', debit: 0, credit: amt }
+      { code: debitAccount, desc: 'بودجه / هزینه', debit: amt, credit: 0 },
+      { code: creditAccount, desc: 'صندوق', debit: 0, credit: amt }
     ],
     source: 'orchestrator-accounting-agent'
   };
-
-  raw.payload.stores.voucher.push(voucher);
-  raw.updatedAt = now.toISOString();
-  raw.updatedBy = userId || 'admin';
-  raw.version = (raw.version || 0) + 1;
-
   try {
-    fs.writeFileSync(file, JSON.stringify(raw, null, 2), 'utf8');
-    return { success: true, file, voucherId: id, number, totalVouchers: raw.payload.stores.voucher.length };
+    return saveVoucher(file, raw, voucher, userId);
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
+}
+
+/** درآمد: بدهکار 1101 / بستانکار 4101 */
+function appendIncomeVoucher({ amount, description, userId, debitAccount = '1101', creditAccount = '4101' }) {
+  const file = resolveAccountingFile();
+  const amt = parseAmount(amount);
+  if (!amt || amt <= 0) return { success: false, error: 'invalid_amount' };
+  let raw;
+  try {
+    raw = loadRaw(file);
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
+  const now = new Date();
+  const id = 'vch_' + Date.now().toString(36);
+  const number = String((raw.payload.stores.voucher || []).length + 1);
+  const voucher = {
+    id,
+    at: now.toISOString(),
+    by: userId || 'admin',
+    deleted: false,
+    شماره: number,
+    تاریخ: toJalaliApprox(now),
+    نوع: 'عمومی',
+    وضعیت: 'موقت',
+    شرح: description || 'درآمد از orchestrator',
+    بدهکار: String(amt),
+    بستانکار: String(amt),
+    'کد حساب': debitAccount + '، ' + creditAccount,
+    'ردیف‌ها': [
+      { code: debitAccount, desc: 'صندوق', debit: amt, credit: 0 },
+      { code: creditAccount, desc: 'درآمد فروش', debit: 0, credit: amt }
+    ],
+    source: 'orchestrator-accounting-agent'
+  };
+  try {
+    return saveVoucher(file, raw, voucher, userId);
   } catch (e) {
     return { success: false, error: e.message };
   }
@@ -98,5 +140,6 @@ function appendExpenseVoucher({ amount, description, userId, creditAccount = '11
 module.exports = {
   resolveAccountingFile,
   appendExpenseVoucher,
+  appendIncomeVoucher,
   parseAmount
 };
