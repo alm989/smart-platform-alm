@@ -1,4 +1,4 @@
-"""Agency Control Center core package FINAL 3.0"""
+"""Agency Control Center core FINAL"""
 
 from .engine import TaskEngine, MockProvider, PermissionGateway, PermissionDenied
 from .runtime import build_runtime, AgencyRuntime, load_settings
