@@ -1,18 +1,21 @@
 {
-  "version": 2,
-  "description": "نقش‌های مالی/اداری هم‌تراز با orchestrator-core",
+  "version": 3,
+  "description": "نقش‌ها هم‌تراز با ایجنت‌های واقعی orchestrator-core و ماژول‌های server/data/modules",
   "roles": [
-    {"id": "accounting", "title": "حسابداری", "suite_agent": "accounting_agent", "level": "L1", "templates": ["یک هزینه ۲ میلیون تومانی برای خرید لوازم اداری ثبت کن"]},
-    {"id": "invoice", "title": "فاکتور", "suite_agent": "invoice_agent", "level": "L1", "templates": ["پیش‌نمایش فاکتور فروش این ماه"]},
-    {"id": "tax", "title": "مالیات", "suite_agent": "tax_compliance_agent", "level": "L1", "templates": ["مالیات ارزش افزوده این ماه را محاسبه کن"]},
-    {"id": "payroll", "title": "حقوق و دستمزد", "suite_agent": "payroll_agent", "level": "L2", "templates": ["پیش‌نمایش حقوق این ماه را نشان بده"]},
-    {"id": "report", "title": "گزارش مالی", "suite_agent": "report_agent", "level": "L0", "templates": ["گزارش مالی ماه جاری را بده"]},
-    {"id": "inventory", "title": "انبار", "suite_agent": "inventory_agent", "level": "L0", "templates": ["وضعیت انبار را نشان بده"]},
-    {"id": "bank", "title": "بانک", "suite_agent": "bank_agent", "level": "L1", "templates": ["خلاصه وضعیت بانک را بده"]},
-    {"id": "cashflow", "title": "جریان نقدینگی", "suite_agent": "cashflow_agent", "level": "L0", "templates": ["پیش‌بینی جریان نقد این ماه"]},
-    {"id": "audit", "title": "ممیزی", "suite_agent": "audit_agent", "level": "L0", "templates": ["گزارش ممیزی اخیر را نشان بده"]},
-    {"id": "legal", "title": "مشاور حقوقی", "suite_agent": "legal_agent", "level": "L1", "templates": ["نکات حقوقی قرارداد کار را خلاصه کن"]},
-    {"id": "approval", "title": "گردش تأیید", "suite_agent": "approval_agent", "level": "L1", "templates": ["وضعیت درخواست‌های در انتظار تأیید"]},
-    {"id": "document", "title": "اسناد", "suite_agent": "document_agent", "level": "L0", "templates": ["فهرست اسناد اخیر را نشان بده"]}
+    {"id": "accounting", "title": "حسابداری", "suite_agent": "accounting_agent", "module": "accounting", "level": "L1", "templates": ["یک هزینه ۲ میلیون تومانی برای خرید لوازم اداری ثبت کن"]},
+    {"id": "invoice", "title": "فاکتور / فروش", "suite_agent": "invoice_agent", "module": "sales", "level": "L1", "templates": ["پیش‌نمایش فاکتور فروش این ماه"]},
+    {"id": "purchase", "title": "خرید", "suite_agent": "purchase_agent", "module": "purchase", "level": "L1", "templates": ["وضعیت خریدهای اخیر را نشان بده"]},
+    {"id": "tax", "title": "مالیات", "suite_agent": "tax_compliance_agent", "module": "tax", "level": "L1", "templates": ["مالیات ارزش افزوده این ماه را محاسبه کن"]},
+    {"id": "payroll", "title": "حقوق و دستمزد", "suite_agent": "payroll_agent", "module": "payroll", "level": "L2", "templates": ["پیش‌نمایش حقوق این ماه را نشان بده"]},
+    {"id": "report", "title": "گزارش مالی", "suite_agent": "report_agent", "module": "manager", "level": "L0", "templates": ["گزارش مالی ماه جاری را بده"]},
+    {"id": "inventory", "title": "انبار", "suite_agent": "inventory_agent", "module": "warehouse", "level": "L0", "templates": ["وضعیت انبار را نشان بده"]},
+    {"id": "bank", "title": "بانک", "suite_agent": "bank_agent", "module": "bank", "level": "L1", "templates": ["خلاصه وضعیت حساب بانکی را بده"]},
+    {"id": "cashflow", "title": "جریان نقد / صندوق", "suite_agent": "cashflow_agent", "module": "cashbox", "level": "L0", "templates": ["جریان نقدینگی ماه جاری را نشان بده"]},
+    {"id": "customer", "title": "مشتریان", "suite_agent": "customer_agent", "module": "customers", "level": "L0", "templates": ["وضعیت بدهی مشتریان را نشان بده"]},
+    {"id": "audit", "title": "ممیزی", "suite_agent": "audit_agent", "module": "audit", "level": "L0", "templates": ["گزارش ممیزی اخیر را نشان بده"]},
+    {"id": "notification", "title": "اعلان", "suite_agent": "notification_agent", "module": "orchestrator_notifications", "level": "L0", "templates": ["اعلان‌های اخیر را نشان بده"]},
+    {"id": "legal", "title": "مشاور حقوقی", "suite_agent": "legal_agent", "module": "legal", "level": "L1", "templates": ["نکات حقوقی قرارداد کار را خلاصه کن"]},
+    {"id": "approval", "title": "گردش تأیید", "suite_agent": "approval_agent", "module": "approval", "level": "L1", "templates": ["وضعیت درخواست‌های در انتظار تأیید را نشان بده"]},
+    {"id": "document", "title": "اسناد", "suite_agent": "document_agent", "module": "secretary", "level": "L0", "templates": ["فهرست اسناد اخیر را نشان بده"]}
   ]
 }

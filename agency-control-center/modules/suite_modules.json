@@ -1,0 +1,257 @@
+{
+  "version": 3,
+  "description": "کاتالوگ ماژول‌های Suite و نگاشت به ایجنت orchestrator-core",
+  "data_path": "server/data/modules",
+  "modules": [
+    {
+      "id": "accounting",
+      "title": "حسابداری",
+      "data_file": "accounting.json",
+      "ui": "accounting.html",
+      "agent_id": "accounting_agent",
+      "agent_file": "AccountingAgent.js",
+      "level": "L1",
+      "group": "مالی",
+      "templates": [
+        "یک هزینه ۲ میلیون تومانی برای خرید لوازم اداری ثبت کن",
+        "گزارش هزینه‌های ثبت‌شده را خلاصه کن"
+      ]
+    },
+    {
+      "id": "sales",
+      "title": "فروش",
+      "data_file": "sales.json",
+      "ui": "sales.html",
+      "agent_id": "invoice_agent",
+      "agent_file": "InvoiceAgent.js",
+      "level": "L1",
+      "group": "مالی",
+      "templates": [
+        "پیش‌نمایش فاکتور فروش این ماه",
+        "یک فاکتور فروش نمونه بساز"
+      ]
+    },
+    {
+      "id": "purchase",
+      "title": "خرید",
+      "data_file": "purchase.json",
+      "ui": "purchase.html",
+      "agent_id": "purchase_agent",
+      "agent_file": "PurchaseAgent.js",
+      "level": "L1",
+      "group": "مالی",
+      "templates": [
+        "وضعیت خریدهای اخیر را نشان بده",
+        "خلاصه سفارش‌های خرید باز را بده"
+      ]
+    },
+    {
+      "id": "bank",
+      "title": "بانک",
+      "data_file": "bank.json",
+      "ui": "bank.html",
+      "agent_id": "bank_agent",
+      "agent_file": "BankAgent.js",
+      "level": "L1",
+      "group": "مالی",
+      "templates": [
+        "خلاصه وضعیت حساب بانکی را بده",
+        "مغایرت بانکی را بررسی کن"
+      ]
+    },
+    {
+      "id": "cashbox",
+      "title": "صندوق",
+      "data_file": "cashbox.json",
+      "ui": "cashbox.html",
+      "agent_id": "cashflow_agent",
+      "agent_file": "CashFlowAgent.js",
+      "level": "L1",
+      "group": "مالی",
+      "templates": [
+        "موجودی صندوق را گزارش بده",
+        "جریان نقدینگی ماه جاری را نشان بده"
+      ]
+    },
+    {
+      "id": "pettycash",
+      "title": "تنخواه",
+      "data_file": "pettycash.json",
+      "ui": "pettycash.html",
+      "agent_id": "cashflow_agent",
+      "agent_file": "CashFlowAgent.js",
+      "level": "L1",
+      "group": "مالی",
+      "templates": ["وضعیت تنخواه را نشان بده"]
+    },
+    {
+      "id": "warehouse",
+      "title": "انبار",
+      "data_file": "warehouse.json",
+      "ui": "warehouse.html",
+      "agent_id": "inventory_agent",
+      "agent_file": "InventoryAgent.js",
+      "level": "L0",
+      "group": "عملیات",
+      "templates": [
+        "وضعیت انبار را نشان بده",
+        "کالاهای زیر حداقل موجودی را لیست کن"
+      ]
+    },
+    {
+      "id": "payroll",
+      "title": "حقوق و دستمزد",
+      "data_file": "payroll.json",
+      "ui": "payroll.html",
+      "agent_id": "payroll_agent",
+      "agent_file": "PayrollAgent.js",
+      "level": "L2",
+      "group": "منابع انسانی",
+      "templates": [
+        "پیش‌نمایش حقوق این ماه را نشان بده",
+        "خلاصه لیست حقوق را بده"
+      ]
+    },
+    {
+      "id": "employees",
+      "title": "پرسنل",
+      "data_file": "employees.json",
+      "ui": "employees.html",
+      "agent_id": "payroll_agent",
+      "agent_file": "PayrollAgent.js",
+      "level": "L1",
+      "group": "منابع انسانی",
+      "templates": ["خلاصه وضعیت پرسنل را بده"]
+    },
+    {
+      "id": "tax",
+      "title": "مالیات",
+      "data_file": "tax.json",
+      "ui": "tax.html",
+      "agent_id": "tax_compliance_agent",
+      "agent_file": "TaxComplianceAgent.js",
+      "level": "L1",
+      "group": "مالی",
+      "templates": [
+        "مالیات ارزش افزوده این ماه را محاسبه کن",
+        "وضعیت رعایت مالیات را بررسی کن"
+      ]
+    },
+    {
+      "id": "budget",
+      "title": "بودجه",
+      "data_file": "budget.json",
+      "ui": "budget.html",
+      "agent_id": "report_agent",
+      "agent_file": "ReportAgent.js",
+      "level": "L0",
+      "group": "مالی",
+      "templates": ["خلاصه بودجه و انحراف را بده"]
+    },
+    {
+      "id": "secretary",
+      "title": "منشی / دبیرخانه",
+      "data_file": "secretary.json",
+      "ui": "secretary.html",
+      "agent_id": "document_agent",
+      "agent_file": "DocumentAgent.js",
+      "level": "L0",
+      "group": "اداری",
+      "templates": ["فهرست اسناد و یادداشت‌های اخیر را نشان بده"]
+    },
+    {
+      "id": "manager",
+      "title": "مدیریت",
+      "data_file": "manager.json",
+      "ui": "suite.html",
+      "agent_id": "report_agent",
+      "agent_file": "ReportAgent.js",
+      "level": "L0",
+      "group": "اداری",
+      "templates": ["گزارش مدیریتی ماه جاری را بده"]
+    },
+    {
+      "id": "audit",
+      "title": "ممیزی",
+      "data_file": "audit.json",
+      "ui": "audit.html",
+      "agent_id": "audit_agent",
+      "agent_file": "AuditAgent.js",
+      "level": "L0",
+      "group": "امنیت",
+      "templates": ["گزارش ممیزی اخیر را نشان بده"]
+    },
+    {
+      "id": "orchestrator_expenses",
+      "title": "هزینه‌های ارکستراتور",
+      "data_file": "orchestrator-expenses.json",
+      "ui": "accounting.html",
+      "agent_id": "accounting_agent",
+      "agent_file": "AccountingAgent.js",
+      "level": "L1",
+      "group": "ارکستراتور",
+      "templates": ["لیست هزینه‌های ثبت‌شده از ارکستراتور را نشان بده"]
+    },
+    {
+      "id": "orchestrator_documents",
+      "title": "اسناد ارکستراتور",
+      "data_file": "orchestrator-documents.json",
+      "ui": "",
+      "agent_id": "document_agent",
+      "agent_file": "DocumentAgent.js",
+      "level": "L0",
+      "group": "ارکستراتور",
+      "templates": ["اسناد ثبت‌شده توسط ایجنت را فهرست کن"]
+    },
+    {
+      "id": "orchestrator_notifications",
+      "title": "اعلان‌های ارکستراتور",
+      "data_file": "orchestrator-notifications.json",
+      "ui": "",
+      "agent_id": "notification_agent",
+      "agent_file": "NotificationAgent.js",
+      "level": "L0",
+      "group": "ارکستراتور",
+      "templates": ["اعلان‌های اخیر را نشان بده"]
+    },
+    {
+      "id": "customers",
+      "title": "مشتریان",
+      "data_file": "sales.json",
+      "ui": "sales.html",
+      "agent_id": "customer_agent",
+      "agent_file": "CustomerAgent.js",
+      "level": "L0",
+      "group": "فروش",
+      "templates": [
+        "وضعیت بدهی مشتریان را نشان بده",
+        "لیست مشتریان با فاکتور معوق"
+      ]
+    },
+    {
+      "id": "legal",
+      "title": "مشاور حقوقی",
+      "data_file": "",
+      "ui": "",
+      "agent_id": "legal_agent",
+      "agent_file": "LegalAgent.js",
+      "level": "L1",
+      "group": "اداری",
+      "templates": [
+        "نکات حقوقی قرارداد کار را خلاصه کن",
+        "بررسی انطباق با قوانین کار"
+      ]
+    },
+    {
+      "id": "approval",
+      "title": "گردش تأیید",
+      "data_file": "",
+      "ui": "",
+      "agent_id": "approval_agent",
+      "agent_file": "ApprovalAgent.js",
+      "level": "L1",
+      "group": "اداری",
+      "templates": ["وضعیت درخواست‌های در انتظار تأیید را نشان بده"]
+    }
+  ]
+}
