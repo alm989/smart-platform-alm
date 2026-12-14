@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "edges": [
+    {"from": "sales", "to": "accounting", "relation": "invoice_posts_income"},
+    {"from": "sales", "to": "warehouse", "relation": "stock_out"},
+    {"from": "sales", "to": "customers", "relation": "receivables"},
+    {"from": "sales", "to": "tax", "relation": "vat_output"},
+    {"from": "purchase", "to": "warehouse", "relation": "stock_in"},
+    {"from": "purchase", "to": "accounting", "relation": "expense_or_asset"},
+    {"from": "purchase", "to": "tax", "relation": "vat_input"},
+    {"from": "cashbox", "to": "accounting", "relation": "cash_journal"},
+    {"from": "bank", "to": "accounting", "relation": "bank_journal"},
+    {"from": "pettycash", "to": "cashbox", "relation": "replenish"},
+    {"from": "payroll", "to": "accounting", "relation": "salary_expense"},
+    {"from": "payroll", "to": "bank", "relation": "salary_payment"},
+    {"from": "personnel", "to": "payroll", "relation": "employee_master"},
+    {"from": "budget", "to": "accounting", "relation": "variance"},
+    {"from": "warehouse", "to": "production", "relation": "materials"},
+    {"from": "orchestrator", "to": "accounting", "relation": "confirmed_expense_write"},
+    {"from": "audit", "to": "*", "relation": "observes"},
+    {"from": "approval", "to": "accounting", "relation": "gates_sensitive_write"},
+    {"from": "legal", "to": "contracts", "relation": "advisory"}
+  ],
+  "orchestrator_agents": [
+    "accounting_agent", "invoice_agent", "purchase_agent", "tax_compliance_agent",
+    "payroll_agent", "report_agent", "inventory_agent", "bank_agent", "cashflow_agent",
+    "customer_agent", "audit_agent", "notification_agent", "legal_agent",
+    "approval_agent", "document_agent"
+  ]
+}
