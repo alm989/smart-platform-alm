@@ -1,0 +1,17 @@
+{
+  "version": "3.0.0-final",
+  "safe_mode": true,
+  "provider": "mock",
+  "network_enabled": false,
+  "shell_execution_enabled": false,
+  "automatic_project_writes": false,
+  "human_approval_required": true,
+  "maximum_permission_level": "L1",
+  "max_workers": 1,
+  "suite_bridge": {
+    "enabled": false,
+    "base_url": "http://127.0.0.1:8787",
+    "allow_hosts": ["127.0.0.1", "localhost"],
+    "require_jwt": true
+  }
+}

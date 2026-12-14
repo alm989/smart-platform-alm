@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "زیرمجموعه نقش‌های مالی/اداری مرتبط با Suite — نه کل کاتالوگ agency-agents",
+  "roles": [
+    {"id": "accounting", "title": "حسابداری", "suite_agent": "accounting_agent", "level": "L1"},
+    {"id": "invoice", "title": "فاکتور", "suite_agent": "invoice_agent", "level": "L1"},
+    {"id": "tax", "title": "مالیات", "suite_agent": "tax_compliance_agent", "level": "L1"},
+    {"id": "payroll", "title": "حقوق", "suite_agent": "payroll_agent", "level": "L2"},
+    {"id": "report", "title": "گزارش مالی", "suite_agent": "report_agent", "level": "L0"},
+    {"id": "inventory", "title": "انبار", "suite_agent": "inventory_agent", "level": "L0"},
+    {"id": "bank", "title": "بانک", "suite_agent": "bank_agent", "level": "L1"},
+    {"id": "cashflow", "title": "جریان نقد", "suite_agent": "cashflow_agent", "level": "L0"},
+    {"id": "audit", "title": "ممیزی", "suite_agent": "audit_agent", "level": "L0"},
+    {"id": "legal", "title": "حقوقی", "suite_agent": "legal_agent", "level": "L1"},
+    {"id": "approval", "title": "تأیید", "suite_agent": "approval_agent", "level": "L1"},
+    {"id": "document", "title": "اسناد", "suite_agent": "document_agent", "level": "L0"}
+  ]
+}
