@@ -1,21 +1,28 @@
 {
-  "version": 3,
-  "description": "نقش‌ها هم‌تراز با ایجنت‌های واقعی orchestrator-core و ماژول‌های server/data/modules",
+  "version": 4,
+  "description": "نقش عمیق هم‌تراز همه ماژول‌ها و ایجنت‌ها",
   "roles": [
     {"id": "accounting", "title": "حسابداری", "suite_agent": "accounting_agent", "module": "accounting", "level": "L1", "templates": ["یک هزینه ۲ میلیون تومانی برای خرید لوازم اداری ثبت کن"]},
     {"id": "invoice", "title": "فاکتور / فروش", "suite_agent": "invoice_agent", "module": "sales", "level": "L1", "templates": ["پیش‌نمایش فاکتور فروش این ماه"]},
     {"id": "purchase", "title": "خرید", "suite_agent": "purchase_agent", "module": "purchase", "level": "L1", "templates": ["وضعیت خریدهای اخیر را نشان بده"]},
     {"id": "tax", "title": "مالیات", "suite_agent": "tax_compliance_agent", "module": "tax", "level": "L1", "templates": ["مالیات ارزش افزوده این ماه را محاسبه کن"]},
-    {"id": "payroll", "title": "حقوق و دستمزد", "suite_agent": "payroll_agent", "module": "payroll", "level": "L2", "templates": ["پیش‌نمایش حقوق این ماه را نشان بده"]},
-    {"id": "report", "title": "گزارش مالی", "suite_agent": "report_agent", "module": "manager", "level": "L0", "templates": ["گزارش مالی ماه جاری را بده"]},
+    {"id": "payroll", "title": "حقوق", "suite_agent": "payroll_agent", "module": "payroll", "level": "L2", "templates": ["پیش‌نمایش حقوق این ماه را نشان بده"]},
+    {"id": "personnel", "title": "پرسنل", "suite_agent": "payroll_agent", "module": "personnel", "level": "L1", "templates": ["خلاصه وضعیت پرسنل را بده"]},
+    {"id": "report", "title": "گزارش / مدیر", "suite_agent": "report_agent", "module": "manager", "level": "L0", "templates": ["گزارش مالی ماه جاری را بده"]},
     {"id": "inventory", "title": "انبار", "suite_agent": "inventory_agent", "module": "warehouse", "level": "L0", "templates": ["وضعیت انبار را نشان بده"]},
     {"id": "bank", "title": "بانک", "suite_agent": "bank_agent", "module": "bank", "level": "L1", "templates": ["خلاصه وضعیت حساب بانکی را بده"]},
-    {"id": "cashflow", "title": "جریان نقد / صندوق", "suite_agent": "cashflow_agent", "module": "cashbox", "level": "L0", "templates": ["جریان نقدینگی ماه جاری را نشان بده"]},
+    {"id": "cashflow", "title": "صندوق / نقد", "suite_agent": "cashflow_agent", "module": "cashbox", "level": "L0", "templates": ["جریان نقدینگی ماه جاری را نشان بده"]},
     {"id": "customer", "title": "مشتریان", "suite_agent": "customer_agent", "module": "customers", "level": "L0", "templates": ["وضعیت بدهی مشتریان را نشان بده"]},
     {"id": "audit", "title": "ممیزی", "suite_agent": "audit_agent", "module": "audit", "level": "L0", "templates": ["گزارش ممیزی اخیر را نشان بده"]},
-    {"id": "notification", "title": "اعلان", "suite_agent": "notification_agent", "module": "orchestrator_notifications", "level": "L0", "templates": ["اعلان‌های اخیر را نشان بده"]},
-    {"id": "legal", "title": "مشاور حقوقی", "suite_agent": "legal_agent", "module": "legal", "level": "L1", "templates": ["نکات حقوقی قرارداد کار را خلاصه کن"]},
-    {"id": "approval", "title": "گردش تأیید", "suite_agent": "approval_agent", "module": "approval", "level": "L1", "templates": ["وضعیت درخواست‌های در انتظار تأیید را نشان بده"]},
-    {"id": "document", "title": "اسناد", "suite_agent": "document_agent", "module": "secretary", "level": "L0", "templates": ["فهرست اسناد اخیر را نشان بده"]}
+    {"id": "notification", "title": "اعلان", "suite_agent": "notification_agent", "module": "chat", "level": "L0", "templates": ["اعلان‌های اخیر را نشان بده"]},
+    {"id": "legal", "title": "حقوقی", "suite_agent": "legal_agent", "module": "lawyer", "level": "L1", "templates": ["نکات حقوقی قرارداد کار را خلاصه کن"]},
+    {"id": "contracts", "title": "قرارداد", "suite_agent": "legal_agent", "module": "contracts", "level": "L1", "templates": ["نکات مهم قرارداد در جریان را خلاصه کن"]},
+    {"id": "approval", "title": "تأیید", "suite_agent": "approval_agent", "module": "approval", "level": "L1", "templates": ["وضعیت درخواست‌های در انتظار تأیید را نشان بده"]},
+    {"id": "document", "title": "اسناد / منشی", "suite_agent": "document_agent", "module": "secretary", "level": "L0", "templates": ["فهرست اسناد اخیر را نشان بده"]},
+    {"id": "budget", "title": "بودجه", "suite_agent": "report_agent", "module": "budget", "level": "L0", "templates": ["خلاصه بودجه و انحراف را بده"]},
+    {"id": "projects", "title": "پروژه", "suite_agent": "report_agent", "module": "projects", "level": "L0", "templates": ["وضعیت پروژه‌های باز را نشان بده"]},
+    {"id": "production", "title": "تولید", "suite_agent": "inventory_agent", "module": "production", "level": "L1", "templates": ["وضعیت تولید و مواد را خلاصه کن"]},
+    {"id": "fixedassets", "title": "دارایی ثابت", "suite_agent": "accounting_agent", "module": "fixedassets", "level": "L1", "templates": ["خلاصه دارایی‌های ثابت را بده"]},
+    {"id": "sysadmin", "title": "مدیر سیستم", "suite_agent": null, "module": "sysadmin", "level": "L2", "templates": ["چک‌لیست امنیتی مدیر سیستم را نشان بده"]}
   ]
 }
