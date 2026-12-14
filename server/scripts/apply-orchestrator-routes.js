@@ -1,10 +1,6 @@
 #!/usr/bin/env node
 /**
- * Safe inject /api/orchestrator/* into server.js
- * - Idempotent, syntax-checked
- * - Rate limit in-memory for request/confirm
- * - Text length limit
- * - requireAuth only if config.orchestrator.requireAuth === true
+ * Safe inject /api/orchestrator/* — requireAuth defaults to true unless explicitly false in config.
  */
 'use strict';
 
@@ -61,7 +57,6 @@ if (!t.includes('createSmartPlatformOrchestrator')) {
   }
   t = t.replace('const ROOT = __dirname;', 'const ROOT = __dirname;' + requireBlock);
 } else if (!t.includes('_orchRateOk')) {
-  // upgrade rate helper next to existing orch init if missing
   if (t.includes("console.log('[orch] orchestrator-core ready')")) {
     t = t.replace(
       "console.log('[orch] orchestrator-core ready');",
@@ -81,7 +76,8 @@ const routesBlock = [
   '    }',
   '    const sess = tokenGet(req);',
   '    const orchCfg = (cfg && cfg.orchestrator) || {};',
-  '    const requireAuth = orchCfg.requireAuth === true;',
+  '    // پیش‌فرض امن: JWT لازم مگر requireAuth صریحاً false باشد',
+  '    const requireAuth = orchCfg.requireAuth !== false;',
   '    if (requireAuth && !sess) {',
   "      return send(res, 401, { ok: false, error: 'ورود لازم است (JWT)' });",
   '    }',
@@ -185,4 +181,4 @@ try {
   process.exit(1);
 }
 
-console.log('[orch] done');
+console.log('[orch] done (requireAuth default true)');

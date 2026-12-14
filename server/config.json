@@ -15,5 +15,11 @@
     "name": "مدیر سیستم",
     "role": "admin"
   },
-  "jwtSecret": "724f3ec98a50c8c3d88ee5917c6afff78724ee1bf8872b83bacc07cdb8b558a1"
+  "jwtSecret": "724f3ec98a50c8c3d88ee5917c6afff78724ee1bf8872b83bacc07cdb8b558a1",
+  "orchestrator": {
+    "requireAuth": true,
+    "writeRoles": ["admin", "ceo", "manager"],
+    "readRoles": ["admin", "ceo", "manager", "user"],
+    "rateLimitPerMin": 60
+  }
 }

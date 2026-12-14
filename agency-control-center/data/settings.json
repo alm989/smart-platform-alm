@@ -1,8 +1,8 @@
 {
-  "version": "3.7.0-grok-guarded",
+  "version": "3.7.1-approved-secure",
   "safe_mode": true,
-  "provider": "mock",
-  "network_enabled": false,
+  "provider": "xai",
+  "network_enabled": true,
   "shell_execution_enabled": false,
   "automatic_project_writes": false,
   "human_approval_required": true,
