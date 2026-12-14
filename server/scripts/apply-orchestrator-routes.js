@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 /**
- * Inject /api/orchestrator/* into server.js (idempotent).
- * Avoids regex newline breakage: uses String.fromCharCode(10).
+ * Safe inject /api/orchestrator/* into server.js
+ * - Idempotent, syntax-checked
+ * - Rate limit in-memory for request/confirm
+ * - Text length limit
+ * - requireAuth only if config.orchestrator.requireAuth === true
  */
 'use strict';
 
@@ -20,33 +23,53 @@ if (t.includes('// ---------- Orchestrator API (injected) ----------')) {
   console.log('[orch] removed previous inject block');
 }
 
-// heal broken split from older inject
 t = t.replace(
   /fs\.readFileSync\(latest, 'utf8'\)\.trim\(\)\.split\([\s\S]*?\)\.filter\(Boolean\)/g,
   "fs.readFileSync(latest, 'utf8').trim().split(String.fromCharCode(10)).filter(Boolean)"
 );
 
-const requireBlock =
-  "\n" +
-  "const { createSmartPlatformOrchestrator } = require('../orchestrator-core');\n" +
-  "let orch;\n" +
-  "try {\n" +
-  "  orch = createSmartPlatformOrchestrator({\n" +
-  "    userId: 'admin',\n" +
-  "    logDir: path.join(ROOT, 'logs', 'audit')\n" +
-  "  });\n" +
-  "  console.log('[orch] orchestrator-core ready');\n" +
-  "} catch (e) {\n" +
-  "  console.warn('[orch] init failed:', e.message);\n" +
-  "  orch = null;\n" +
-  "}\n";
+const requireBlock = [
+  '',
+  "const { createSmartPlatformOrchestrator } = require('../orchestrator-core');",
+  'let orch;',
+  'const _orchRate = new Map();',
+  'function _orchRateOk(key, limit) {',
+  '  const now = Date.now();',
+  '  let item = _orchRate.get(key);',
+  '  if (!item || now > item.until) item = { count: 0, until: now + 60000 };',
+  '  item.count += 1;',
+  '  _orchRate.set(key, item);',
+  '  return item.count <= (limit || 60);',
+  '}',
+  'try {',
+  '  orch = createSmartPlatformOrchestrator({',
+  "    userId: 'admin',",
+  "    logDir: path.join(ROOT, 'logs', 'audit')",
+  '  });',
+  "  console.log('[orch] orchestrator-core ready');",
+  '} catch (e) {',
+  "  console.warn('[orch] init failed:', e.message);",
+  '  orch = null;',
+  '}',
+  ''
+].join('\n');
 
 if (!t.includes('createSmartPlatformOrchestrator')) {
   if (!t.includes('const ROOT = __dirname;')) {
-    console.error('[orch] ROOT marker missing — git checkout -- server/server.js');
+    console.error('[orch] ROOT marker missing');
     process.exit(1);
   }
   t = t.replace('const ROOT = __dirname;', 'const ROOT = __dirname;' + requireBlock);
+} else if (!t.includes('_orchRateOk')) {
+  // upgrade rate helper next to existing orch init if missing
+  if (t.includes("console.log('[orch] orchestrator-core ready')")) {
+    t = t.replace(
+      "console.log('[orch] orchestrator-core ready');",
+      "console.log('[orch] orchestrator-core ready');\n" +
+        'const _orchRate = new Map();\n' +
+        'function _orchRateOk(key, limit) { const now = Date.now(); let item = _orchRate.get(key); if (!item || now > item.until) item = { count: 0, until: now + 60000 }; item.count += 1; _orchRate.set(key, item); return item.count <= (limit || 60); }'
+    );
+  }
 }
 
 const routesBlock = [
@@ -63,11 +86,20 @@ const routesBlock = [
   "      return send(res, 401, { ok: false, error: 'ورود لازم است (JWT)' });",
   '    }',
   "    const uid = (sess && sess.user) || 'admin';",
+  "    const ip = (req.socket && req.socket.remoteAddress) || 'unknown';",
+  '    const rateLimit = Number(orchCfg.rateLimitPerMin) || 60;',
+  '    if (typeof _orchRateOk === "function" && !_orchRateOk(ip + ":orch", rateLimit)) {',
+  "      return send(res, 429, { ok: false, error: 'تعداد درخواست زیاد — یک دقیقه صبر کنید' });",
+  '    }',
   '',
   "    if (pathname === '/api/orchestrator/request' && method === 'POST') {",
   '      try {',
   '        const body = await readBody(req);',
-  "        const result = await orch.handleUserRequest(body.text || '', body.userId || uid);",
+  "        const text = String(body.text || '').trim();",
+  '        if (text.length > 4000) {',
+  "          return send(res, 400, { ok: false, error: 'متن درخواست بیش از حد طولانی است' });",
+  '        }',
+  '        const result = await orch.handleUserRequest(text, body.userId || uid);',
   '        return send(res, 200, result);',
   '      } catch (e) {',
   '        return send(res, 500, { ok: false, error: e.message });',
@@ -76,6 +108,9 @@ const routesBlock = [
   "    if (pathname === '/api/orchestrator/confirm' && method === 'POST') {",
   '      try {',
   '        const body = await readBody(req);',
+  '        if (!body.token) {',
+  "          return send(res, 400, { ok: false, error: 'token لازم است' });",
+  '        }',
   '        const result = await orch.confirm(body.token, body.approved !== false, body.userId || uid);',
   '        return send(res, 200, result);',
   '      } catch (e) {',
@@ -145,11 +180,9 @@ try {
   execFileSync(process.execPath, ['--check', serverPath], { stdio: 'pipe' });
   console.log('[orch] server.js syntax OK');
 } catch (e) {
-  console.error('[orch] SYNTAX ERROR — restore then re-run:');
-  console.error('  git checkout -- server/server.js');
-  console.error('  node server/scripts/apply-orchestrator-routes.js');
+  console.error('[orch] SYNTAX ERROR');
   if (e.stderr) process.stderr.write(e.stderr);
   process.exit(1);
 }
 
-console.log('[orch] done — restart START.bat');
+console.log('[orch] done');

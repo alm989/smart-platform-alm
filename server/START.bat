@@ -9,7 +9,25 @@ if errorlevel 1 (
 )
 
 if not exist "data\users.json" (
-  node scripts\init-data.js
+  if exist "scripts\init-data.js" node scripts\init-data.js
+)
+
+REM --- Safe: ensure Orchestrator API routes without breaking syntax ---
+if exist "scripts\apply-orchestrator-routes.js" (
+  echo [safe] ensuring orchestrator routes...
+  node scripts\apply-orchestrator-routes.js
+  if errorlevel 1 (
+    echo [safe] inject failed — try: git checkout -- server.js then re-run START
+  )
+)
+
+node --check server.js 2>nul
+if errorlevel 1 (
+  echo [safe] server.js has syntax error.
+  echo Restore: git checkout -- server/server.js
+  echo Then: node server/scripts/apply-orchestrator-routes.js
+  pause
+  exit /b 1
 )
 
 echo Starting Smart Suite on http://127.0.0.1:8787/suite.html
