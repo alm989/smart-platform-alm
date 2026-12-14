@@ -1,5 +1,5 @@
 {
-  "version": "3.1.0-gui",
+  "version": "3.2.0-gui",
   "safe_mode": true,
   "provider": "mock",
   "network_enabled": false,
@@ -16,6 +16,9 @@
   },
   "ui": {
     "auto_refresh_seconds": 0,
-    "default_reviewer": "مدیر"
+    "default_reviewer": "مدیر",
+    "theme": "light_contrast",
+    "font_family": "Tahoma",
+    "font_size": 11
   }
 }
