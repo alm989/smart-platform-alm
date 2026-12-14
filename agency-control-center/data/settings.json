@@ -1,5 +1,5 @@
 {
-  "version": "3.0.0-final",
+  "version": "3.1.0-gui",
   "safe_mode": true,
   "provider": "mock",
   "network_enabled": false,
@@ -13,5 +13,9 @@
     "base_url": "http://127.0.0.1:8787",
     "allow_hosts": ["127.0.0.1", "localhost"],
     "require_jwt": true
+  },
+  "ui": {
+    "auto_refresh_seconds": 0,
+    "default_reviewer": "مدیر"
   }
 }

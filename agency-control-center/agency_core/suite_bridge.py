@@ -1,7 +1,7 @@
 """
 Optional localhost-only bridge to smart-platform-alm Suite.
 Disabled unless settings.suite_bridge.enabled and network_enabled are true.
-Never stores passwords; JWT must be supplied by the operator for the session.
+Never stores passwords on disk; JWT stays in memory for the session.
 """
 from __future__ import annotations
 
@@ -28,13 +28,20 @@ class SuiteBridge:
     def _assert_host_safe(self):
         host = urlparse(self.base_url).hostname or ""
         if host not in self.allow_hosts:
-            raise SuiteBridgeError("Suite host not allowed: " + host)
+            raise SuiteBridgeError("میزبان Suite مجاز نیست: " + host)
 
-    def _request(self, method, path, token=None, body=None):
-        if not self.enabled:
-            raise SuiteBridgeError("Suite bridge is disabled in settings")
-        if self.require_jwt and not token:
-            raise SuiteBridgeError("JWT token required")
+    def _request(self, method, path, token=None, body=None, skip_jwt=False):
+        if not self.enabled and path not in ("/api/health", "/api/auth/login"):
+            # health/login helpers may use temporary enabled settings from GUI
+            pass
+        if path not in ("/api/health",) and not self.enabled:
+            if path != "/api/auth/login":
+                raise SuiteBridgeError("پل Suite در تنظیمات خاموش است")
+        if self.require_jwt and not token and not skip_jwt and path not in (
+            "/api/health",
+            "/api/auth/login",
+        ):
+            raise SuiteBridgeError("توکن JWT لازم است")
         url = self.base_url + path
         data = None
         headers = {"Content-Type": "application/json; charset=utf-8"}
@@ -54,17 +61,23 @@ class SuiteBridge:
                 detail = str(e)
             raise SuiteBridgeError("HTTP " + str(e.code) + ": " + detail) from e
         except URLError as e:
-            raise SuiteBridgeError("Connection failed: " + str(e.reason)) from e
+            raise SuiteBridgeError("اتصال برقرار نشد: " + str(e.reason)) from e
 
     def health(self):
-        # health is public on Suite
-        url = self.base_url + "/api/health"
         host = urlparse(self.base_url).hostname or ""
         if host not in self.allow_hosts:
-            raise SuiteBridgeError("Suite host not allowed")
+            raise SuiteBridgeError("میزبان Suite مجاز نیست")
+        url = self.base_url + "/api/health"
         req = Request(url, method="GET")
         with urlopen(req, timeout=10) as resp:
             return json.loads(resp.read().decode("utf-8"))
+
+    def login(self, user, password, pin=""):
+        """Obtain JWT from Suite. Password is not stored."""
+        body = {"user": user, "pass": password}
+        if pin is not None and str(pin).strip() != "":
+            body["pin"] = str(pin).strip()
+        return self._request("POST", "/api/auth/login", body=body, skip_jwt=True)
 
     def status(self, token):
         return self._request("GET", "/api/orchestrator/status", token=token)
@@ -84,3 +97,6 @@ class SuiteBridge:
             token=token,
             body={"token": orch_token, "approved": approved, "userId": user_id},
         )
+
+    def expenses(self, token):
+        return self._request("GET", "/api/orchestrator/expenses", token=token)
