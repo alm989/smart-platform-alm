@@ -1,5 +1,5 @@
 {
-  "version": "3.3.0-modules",
+  "version": "3.4.0-workflow",
   "safe_mode": true,
   "provider": "mock",
   "network_enabled": false,
@@ -19,6 +19,7 @@
     "default_reviewer": "مدیر",
     "theme": "light_contrast",
     "font_family": "Tahoma",
-    "font_size": 11
+    "font_size": 11,
+    "auto_approve_on_pipeline": false
   }
 }

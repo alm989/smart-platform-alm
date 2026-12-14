@@ -1,21 +1,20 @@
 # -*- coding: utf-8 -*-
-"""بارگذاری کاتالوگ ماژول‌های Suite برای GUI و handoff"""
+"""کاتالوگ ماژول‌های Suite — وضعیت فایل، نسخه JSON، نگاشت نقش"""
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES_PATH = ROOT / "modules" / "suite_modules.json"
 ROLES_PATH = ROOT / "roles" / "finance_ops_roles.json"
-
-# مسیر داده واقعی پروژه Suite (در صورت وجود کنار ACC)
 DEFAULT_SUITE_DATA = ROOT.parent / "server" / "data" / "modules"
 
 
 def load_modules_catalog():
     if not MODULES_PATH.exists():
-        return {"modules": []}
+        return {"version": 0, "modules": []}
     return json.loads(MODULES_PATH.read_text(encoding="utf-8"))
 
 
@@ -32,16 +31,57 @@ def suite_data_dir():
     return None
 
 
+def _read_json_meta(path: Path):
+    meta = {"version": None, "updatedAt": None, "keys": [], "error": None}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            meta["version"] = raw.get("version")
+            meta["updatedAt"] = raw.get("updatedAt") or raw.get("updated_at")
+            meta["keys"] = sorted(list(raw.keys()))[:20]
+            payload = raw.get("payload")
+            if isinstance(payload, dict):
+                stores = payload.get("stores")
+                if isinstance(stores, dict):
+                    meta["store_keys"] = sorted(stores.keys())
+                    meta["store_counts"] = {
+                        k: (len(v) if isinstance(v, list) else None) for k, v in list(stores.items())[:12]
+                    }
+            if isinstance(raw.get("items"), list):
+                meta["items_count"] = len(raw["items"])
+    except Exception as e:
+        meta["error"] = str(e)
+    return meta
+
+
 def module_file_status(mod):
-    """وجود فایل داده ماژول روی دیسک Suite را بررسی می‌کند (فقط خواندن)."""
     data_dir = suite_data_dir()
     name = (mod or {}).get("data_file") or ""
     if not data_dir or not name:
-        return {"exists": None, "path": None, "size": None}
+        return {
+            "exists": None,
+            "path": None,
+            "size": None,
+            "mtime": None,
+            "meta": None,
+        }
     path = data_dir / name
     if path.is_file():
-        return {"exists": True, "path": str(path), "size": path.stat().st_size}
-    return {"exists": False, "path": str(path), "size": 0}
+        st = path.stat()
+        return {
+            "exists": True,
+            "path": str(path),
+            "size": st.st_size,
+            "mtime": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+            "meta": _read_json_meta(path),
+        }
+    return {
+        "exists": False,
+        "path": str(path),
+        "size": 0,
+        "mtime": None,
+        "meta": None,
+    }
 
 
 def list_modules_with_status():
@@ -52,3 +92,34 @@ def list_modules_with_status():
         item["file_status"] = module_file_status(m)
         out.append(item)
     return out
+
+
+def find_module(module_id):
+    for m in list_modules_with_status():
+        if m.get("id") == module_id:
+            return m
+    return None
+
+
+def role_for_module(mod, roles=None):
+    roles = roles or load_roles_catalog()
+    mid = (mod or {}).get("id")
+    agent = (mod or {}).get("agent_id")
+    for rid, r in roles.items():
+        if r.get("module") == mid or r.get("suite_agent") == agent:
+            return rid, r
+    return None, None
+
+
+def catalog_summary():
+    mods = list_modules_with_status()
+    present = sum(1 for m in mods if (m.get("file_status") or {}).get("exists") is True)
+    missing = sum(1 for m in mods if (m.get("file_status") or {}).get("exists") is False)
+    unknown = sum(1 for m in mods if (m.get("file_status") or {}).get("exists") is None)
+    return {
+        "total": len(mods),
+        "present": present,
+        "missing": missing,
+        "unknown": unknown,
+        "data_dir": str(suite_data_dir()) if suite_data_dir() else None,
+    }
