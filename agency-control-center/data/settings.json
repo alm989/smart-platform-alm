@@ -1,5 +1,5 @@
 {
-  "version": "3.5.0-knowledge-secure",
+  "version": "3.6.0-deep-modules",
   "safe_mode": true,
   "provider": "mock",
   "network_enabled": false,

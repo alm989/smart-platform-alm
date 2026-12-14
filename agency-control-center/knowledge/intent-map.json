@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "description": "نگاشت عبارت فارسی → capability/agent برای همه ماژول‌های عملیاتی",
+  "intents": [
+    {"id": "register_expense", "agent": "accounting_agent", "module": "accounting", "confirm": true, "patterns": ["ثبت هزینه", "هزینه", "expense"]},
+    {"id": "register_income", "agent": "accounting_agent", "module": "accounting", "confirm": true, "patterns": ["ثبت درآمد", "درآمد"]},
+    {"id": "generate_invoice", "agent": "invoice_agent", "module": "sales", "confirm": true, "patterns": ["فاکتور", "invoice", "فاکتور فروش"]},
+    {"id": "list_invoices", "agent": "invoice_agent", "module": "sales", "confirm": false, "patterns": ["لیست فاکتور", "فاکتورهای اخیر"]},
+    {"id": "purchase_status", "agent": "purchase_agent", "module": "purchase", "confirm": false, "patterns": ["وضعیت خرید", "سفارش خرید"]},
+    {"id": "check_tax", "agent": "tax_compliance_agent", "module": "tax", "confirm": false, "patterns": ["مالیات", "رعایت مالیات"]},
+    {"id": "calculate_vat", "agent": "tax_compliance_agent", "module": "tax", "confirm": false, "patterns": ["ارزش افزوده", "vat", "مالیات ارزش افزوده"]},
+    {"id": "payroll_preview", "agent": "payroll_agent", "module": "payroll", "confirm": false, "patterns": ["پیش‌نمایش حقوق", "حقوق این ماه"]},
+    {"id": "payroll_execute", "agent": "payroll_agent", "module": "payroll", "confirm": true, "patterns": ["پرداخت حقوق", "اجرای حقوق"]},
+    {"id": "report_financial", "agent": "report_agent", "module": "manager", "confirm": false, "patterns": ["گزارش مالی", "گزارش ماه"]},
+    {"id": "inventory_status", "agent": "inventory_agent", "module": "warehouse", "confirm": false, "patterns": ["وضعیت انبار", "موجودی", "کمبود کالا"]},
+    {"id": "bank_status", "agent": "bank_agent", "module": "bank", "confirm": false, "patterns": ["وضعیت بانک", "حساب بانکی", "مغایرت بانکی"]},
+    {"id": "cashflow_report", "agent": "cashflow_agent", "module": "cashbox", "confirm": false, "patterns": ["جریان نقد", "موجودی صندوق", "تنخواه"]},
+    {"id": "customer_debt", "agent": "customer_agent", "module": "customers", "confirm": false, "patterns": ["بدهی مشتری", "مشتریان معوق"]},
+    {"id": "audit_report", "agent": "audit_agent", "module": "audit", "confirm": false, "patterns": ["ممیزی", "گزارش ممیزی"]},
+    {"id": "legal_advice", "agent": "legal_agent", "module": "lawyer", "confirm": false, "patterns": ["مشاوره حقوقی", "قرارداد کار", "قانون کار"]},
+    {"id": "approval_status", "agent": "approval_agent", "module": "approval", "confirm": false, "patterns": ["در انتظار تأیید", "وضعیت تأیید"]},
+    {"id": "document_list", "agent": "document_agent", "module": "secretary", "confirm": false, "patterns": ["فهرست اسناد", "اسناد اخیر"]},
+    {"id": "notification_list", "agent": "notification_agent", "module": "chat", "confirm": false, "patterns": ["اعلان", "اعلان‌های اخیر"]},
+    {"id": "budget_variance", "agent": "report_agent", "module": "budget", "confirm": false, "patterns": ["بودجه", "انحراف بودجه"]}
+  ]
+}

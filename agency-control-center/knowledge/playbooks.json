@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "playbooks": {
+    "accounting": {
+      "title": "حسابداری روزانه",
+      "steps": [
+        "بررسی اسناد موقت روز",
+        "ثبت هزینه/درآمد با تأیید",
+        "تراز بدهکار-بستانکار",
+        "هم‌خوانی با بانک و صندوق"
+      ],
+      "depends_on": ["bank", "cashbox", "sales", "purchase"],
+      "risk": "L1"
+    },
+    "sales": {
+      "title": "چرخه فروش",
+      "steps": ["صدور فاکتور", "کاهش موجودی انبار", "ثبت درآمد حسابداری", "پیگیری بدهی مشتری", "محاسبه VAT خروجی"],
+      "depends_on": ["warehouse", "accounting", "customers", "tax"],
+      "risk": "L1"
+    },
+    "purchase": {
+      "title": "چرخه خرید",
+      "steps": ["ثبت سفارش", "ورود انبار", "ثبت هزینه/دارایی", "VAT ورودی", "پرداخت بانک/صندوق"],
+      "depends_on": ["warehouse", "accounting", "bank", "tax"],
+      "risk": "L1"
+    },
+    "payroll": {
+      "title": "حقوق ماهانه",
+      "steps": ["بروزرسانی پرسنل", "پیش‌نمایش حقوق", "تأیید مدیر", "ثبت سند حسابداری", "پرداخت بانکی"],
+      "depends_on": ["personnel", "accounting", "bank"],
+      "risk": "L2"
+    },
+    "month_close": {
+      "title": "بستن ماه",
+      "steps": ["گزارش فروش و خرید", "VAT", "مغایرت بانکی", "گزارش مالی", "ممیزی نمونه"],
+      "depends_on": ["sales", "purchase", "tax", "bank", "accounting", "audit"],
+      "risk": "L1"
+    },
+    "warehouse": {
+      "title": "کنترل موجودی",
+      "steps": ["لیست زیرحداقل", "تطبیق با خرید", "تطبیق با فروش", "گزارش انبار"],
+      "depends_on": ["purchase", "sales"],
+      "risk": "L0"
+    },
+    "security_review": {
+      "title": "بازبینی امنیتی",
+      "steps": ["ممیزی ارکستراتور", "کاربران و نقش‌ها", "بکاپ داده", "host=127.0.0.1"],
+      "depends_on": ["audit", "sysadmin"],
+      "risk": "L1"
+    }
+  }
+}
