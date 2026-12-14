@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-/**
- * Safe inject /api/orchestrator/* — requireAuth defaults to true unless explicitly false in config.
- */
+/** Safe inject orchestrator routes incl. pending confirmations */
 'use strict';
 
 const fs = require('fs');
@@ -76,7 +74,6 @@ const routesBlock = [
   '    }',
   '    const sess = tokenGet(req);',
   '    const orchCfg = (cfg && cfg.orchestrator) || {};',
-  '    // پیش‌فرض امن: JWT لازم مگر requireAuth صریحاً false باشد',
   '    const requireAuth = orchCfg.requireAuth !== false;',
   '    if (requireAuth && !sess) {',
   "      return send(res, 401, { ok: false, error: 'ورود لازم است (JWT)' });",
@@ -105,10 +102,20 @@ const routesBlock = [
   '      try {',
   '        const body = await readBody(req);',
   '        if (!body.token) {',
-  "          return send(res, 400, { ok: false, error: 'token لازم است' });",
+  "          return send(res, 400, { ok: false, error: 'token لازم است', reason: 'invalid_token' });",
   '        }',
   '        const result = await orch.confirm(body.token, body.approved !== false, body.userId || uid);',
   '        return send(res, 200, result);',
+  '      } catch (e) {',
+  '        return send(res, 500, { ok: false, error: e.message });',
+  '      }',
+  '    }',
+  "    if (pathname === '/api/orchestrator/pending' && method === 'GET') {",
+  '      try {',
+  '        if (typeof orch.listPendingConfirmations === "function") {',
+  '          return send(res, 200, orch.listPendingConfirmations());',
+  '        }',
+  '        return send(res, 200, { ok: true, total: 0, items: [] });',
   '      } catch (e) {',
   '        return send(res, 500, { ok: false, error: e.message });',
   '      }',
@@ -147,9 +154,11 @@ const routesBlock = [
   '        const st = orch.getStatus();',
   '        return send(res, 200, {',
   '          ok: true,',
+  '          version: st.version,',
   '          agents: st.agents || [],',
   '          pendingConfirmations: st.pendingConfirmations || 0,',
-  "          endpoints: ['POST /api/orchestrator/request','POST /api/orchestrator/confirm','GET /api/orchestrator/status','GET /api/orchestrator/expenses','GET /api/orchestrator/audit','GET /api/orchestrator/dashboard']",
+  '          pending: st.pending || [],',
+  "          endpoints: ['POST /api/orchestrator/request','POST /api/orchestrator/confirm','GET /api/orchestrator/pending','GET /api/orchestrator/status','GET /api/orchestrator/expenses','GET /api/orchestrator/audit','GET /api/orchestrator/dashboard']",
   '        });',
   '      } catch (e) {',
   '        return send(res, 500, { ok: false, error: e.message });',
@@ -181,4 +190,4 @@ try {
   process.exit(1);
 }
 
-console.log('[orch] done (requireAuth default true)');
+console.log('[orch] done (confirm+pending)');
