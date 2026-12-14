@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+/**
+ * Inject /api/orchestrator/* routes into server/server.js if missing.
+ * Idempotent. Run: node server/scripts/apply-orchestrator-routes.js
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const serverPath = path.join(__dirname, '..', 'server.js');
+let t = fs.readFileSync(serverPath, 'utf8');
+
+if (t.includes("/api/orchestrator/request")) {
+  console.log('[orch] routes already present — no change');
+  process.exit(0);
+}
+
+const requireBlock = `
+const { createSmartPlatformOrchestrator } = require('../orchestrator-core');
+let orch;
+try {
+  orch = createSmartPlatformOrchestrator({
+    userId: 'admin',
+    logDir: path.join(ROOT, 'logs', 'audit')
+  });
+  console.log('[orch] orchestrator-core ready');
+} catch (e) {
+  console.warn('[orch] init failed:', e.message);
+  orch = null;
+}
+`;
+
+if (!t.includes('createSmartPlatformOrchestrator')) {
+  // after const ROOT = __dirname;
+  if (t.includes('const ROOT = __dirname;')) {
+    t = t.replace(
+      'const ROOT = __dirname;',
+      'const ROOT = __dirname;' + requireBlock
+    );
+  } else {
+    console.error('[orch] could not find ROOT marker');
+    process.exit(1);
+  }
+}
+
+const routesBlock = `
+  // ---------- Orchestrator API (injected) ----------
+  if (pathname.indexOf('/api/orchestrator') === 0) {
+    if (!orch) {
+      return send(res, 503, { ok: false, error: 'orchestrator not loaded' });
+    }
+    // optional JWT: if Authorization present must be valid; if absent allow local admin for labs
+    const sess = tokenGet(req);
+    const orchCfg = (cfg && cfg.orchestrator) || {};
+    const requireAuth = orchCfg.requireAuth !== false; // default true
+    if (requireAuth && !sess) {
+      return send(res, 401, { ok: false, error: 'ورود لازم است (JWT)' });
+    }
+    const uid = (sess && sess.user) || 'admin';
+
+    if (pathname === '/api/orchestrator/request' && method === 'POST') {
+      try {
+        const body = await readBody(req);
+        const result = await orch.handleUserRequest(body.text || '', body.userId || uid);
+        return send(res, 200, result);
+      } catch (e) {
+        return send(res, 500, { ok: false, error: e.message });
+      }
+    }
+    if (pathname === '/api/orchestrator/confirm' && method === 'POST') {
+      try {
+        const body = await readBody(req);
+        const result = await orch.confirm(body.token, body.approved !== false, body.userId || uid);
+        return send(res, 200, result);
+      } catch (e) {
+        return send(res, 500, { ok: false, error: e.message });
+      }
+    }
+    if (pathname === '/api/orchestrator/status' && method === 'GET') {
+      return send(res, 200, orch.getStatus());
+    }
+    if (pathname === '/api/orchestrator/expenses' && method === 'GET') {
+      try {
+        const filePath = path.join(DATA, 'modules', 'orchestrator-expenses.json');
+        if (!fs.existsSync(filePath)) return send(res, 200, { ok: true, items: [], total: 0 });
+        const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        return send(res, 200, {
+          ok: true,
+          items: data.items || [],
+          total: (data.items || []).length,
+          updatedAt: data.updatedAt || null
+        });
+      } catch (e) {
+        return send(res, 500, { ok: false, error: e.message });
+      }
+    }
+    if (pathname === '/api/orchestrator/audit' && method === 'GET') {
+      try {
+        const auditDir = path.join(ROOT, 'logs', 'audit');
+        if (!fs.existsSync(auditDir)) return send(res, 200, { ok: true, entries: [], total: 0 });
+        const files = fs.readdirSync(auditDir).filter((f) => f.endsWith('.jsonl')).sort().reverse();
+        if (!files.length) return send(res, 200, { ok: true, entries: [], total: 0 });
+        const latest = path.join(auditDir, files[0]);
+        const lines = fs.readFileSync(latest, 'utf8').trim().split(/\n/).filter(Boolean);
+        const entries = lines.slice(-100).reverse().map((line) => {
+          try { return JSON.parse(line); } catch (_) { return { raw: line }; }
+        });
+        return send(res, 200, { ok: true, file: files[0], total: entries.length, entries });
+      } catch (e) {
+        return send(res, 500, { ok: false, error: e.message });
+      }
+    }
+    if (pathname === '/api/orchestrator/dashboard' && method === 'GET') {
+      try {
+        const st = orch.getStatus();
+        return send(res, 200, {
+          ok: true,
+          agents: st.agents || [],
+          pendingConfirmations: st.pendingConfirmations || 0,
+          endpoints: [
+            'POST /api/orchestrator/request',
+            'POST /api/orchestrator/confirm',
+            'GET  /api/orchestrator/status',
+            'GET  /api/orchestrator/expenses',
+            'GET  /api/orchestrator/audit',
+            'GET  /api/orchestrator/dashboard'
+          ]
+        });
+      } catch (e) {
+        return send(res, 500, { ok: false, error: e.message });
+      }
+    }
+    return send(res, 404, { ok: false, error: 'orchestrator path not found' });
+  }
+
+`;
+
+const marker = "return send(res, 404, { ok: false, error: 'api not found' });";
+if (!t.includes(marker)) {
+  console.error('[orch] 404 marker not found');
+  process.exit(1);
+}
+t = t.replace(marker, routesBlock + '  ' + marker);
+
+fs.writeFileSync(serverPath, t, 'utf8');
+console.log('[orch] routes injected into server.js');
+console.log('[orch] restart server, then test /api/orchestrator/status');

@@ -1,0 +1,9 @@
+{
+  "_comment": "این کلیدها را داخل config.json سرور ادغام کنید",
+  "orchestrator": {
+    "requireAuth": false,
+    "writeRoles": ["admin", "ceo", "manager"],
+    "readRoles": ["admin", "ceo", "manager", "user"],
+    "rateLimitPerMin": 60
+  }
+}
