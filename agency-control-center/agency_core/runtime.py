@@ -4,6 +4,8 @@ from pathlib import Path
 from agency_core.engine import TaskEngine, MockProvider, PermissionGateway
 from agency_core.worker_pool import WorkerPool
 
+ALLOWED_PROVIDERS = ("mock", "suite", "xai", "grok")
+
 
 def load_settings(settings_path):
     path = Path(settings_path)
@@ -29,8 +31,12 @@ def load_settings(settings_path):
 
     if settings["safe_mode"] is not True:
         raise ValueError("Safe mode must remain enabled")
-    if settings["provider"] not in ("mock", "suite"):
-        raise ValueError("provider must be mock or suite")
+
+    provider = str(settings.get("provider") or "").strip().lower()
+    settings["provider"] = provider
+    if provider not in ALLOWED_PROVIDERS:
+        raise ValueError("provider must be one of: " + ", ".join(ALLOWED_PROVIDERS))
+
     for key in ("shell_execution_enabled", "automatic_project_writes"):
         if settings[key] is not False:
             raise ValueError(key + " must remain disabled")
@@ -38,7 +44,6 @@ def load_settings(settings_path):
     if settings["human_approval_required"] is not True:
         raise ValueError("Human approval must remain required")
 
-    # Ceiling L1 by default for safe runtime; L2 allowed only if explicitly set
     if settings["maximum_permission_level"] not in ("L0", "L1", "L2"):
         raise ValueError("Runtime permission ceiling must be L0-L2 (L3 only via engine tests)")
 
