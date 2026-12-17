@@ -1,27 +1,18 @@
-/**
- * Bridge v2: classic accounting.html + engine API
- * - dual-write vouchers
- * - merge accounts/vouchers
- * - trial balance + subsidiary ledger from server
- */
+/** Bridge v3: classic UI + engine (reports + post/unpost) */
 (function () {
   'use strict';
-  if (window.__acctEngineBridgeV2) return;
-  window.__acctEngineBridgeV2 = true;
+  if (window.__acctEngineBridgeV3) return;
+  window.__acctEngineBridgeV3 = true;
 
   var KEY = 'smart_mod_accounting_v2';
   var TOKEN_KEYS = ['smart_suite_api_token', 'ss_token'];
+  var selectedVoucherId = null;
 
   function token() {
     for (var i = 0; i < TOKEN_KEYS.length; i++) {
-      try {
-        var t = sessionStorage.getItem(TOKEN_KEYS[i]);
-        if (t) return t;
-      } catch (e) {}
+      try { var t = sessionStorage.getItem(TOKEN_KEYS[i]); if (t) return t; } catch (e) {}
     }
-    try {
-      if (window.SmartSuiteBridge && SmartSuiteBridge.getToken) return SmartSuiteBridge.getToken() || '';
-    } catch (e2) {}
+    try { if (window.SmartSuiteBridge && SmartSuiteBridge.getToken) return SmartSuiteBridge.getToken() || ''; } catch (e2) {}
     return '';
   }
 
@@ -53,51 +44,30 @@
       if (!Array.isArray(db.stores.voucher)) db.stores.voucher = [];
       if (!Array.isArray(db.stores.code)) db.stores.code = [];
       return db;
-    } catch (e) {
-      return { version: 3, stores: { voucher: [], code: [] } };
-    }
+    } catch (e) { return { version: 3, stores: { voucher: [], code: [] } }; }
   }
 
   function saveLocal(db) {
-    try {
-      db.updatedAt = new Date().toISOString();
-      localStorage.setItem(KEY, JSON.stringify(db));
-      return true;
-    } catch (e) { return false; }
+    try { db.updatedAt = new Date().toISOString(); localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+    catch (e) { return false; }
   }
 
   function mapEngineVoucher(v) {
     return {
-      id: v.id,
-      at: v.at || v.date || new Date().toISOString(),
-      by: v.by || 'server',
-      deleted: false,
-      'شماره': v.number || '',
-      'تاریخ': v.dateFa || '',
-      'نوع': v.type || 'عمومی',
+      id: v.id, at: v.at || v.date || new Date().toISOString(), by: v.by || 'server', deleted: false,
+      'شماره': v.number || '', 'تاریخ': v.dateFa || '', 'نوع': v.type || 'عمومی',
       'وضعیت': v.statusFa || (v.status === 'posted' ? 'قطعی' : 'موقت'),
-      'شرح': v.description || '',
-      'بدهکار': String(v.debit || 0),
-      'بستانکار': String(v.credit || 0),
+      'شرح': v.description || '', 'بدهکار': String(v.debit || 0), 'بستانکار': String(v.credit || 0),
       'کد حساب': (v.lines || []).map(function (l) { return l.code; }).join('، '),
-      'ردیه‌ها': v.lines || [],
-      'ردیف‌ها': v.lines || [],
-      source: v.source || 'accounting-engine',
-      status: v.status,
-      engineSynced: true
+      'ردیه‌ها': v.lines || [], 'ردیف‌ها': v.lines || [], source: v.source || 'accounting-engine',
+      status: v.status, engineSynced: true
     };
   }
 
   function mapEngineAccount(a) {
     return {
-      id: a.id || ('code_' + a.code),
-      deleted: false,
-      'کد': a.code,
-      'نام': a.name,
-      code: a.code,
-      name: a.name,
-      type: a.type,
-      'وضعیت': a.active === false ? 'غیرفعال' : 'فعال'
+      id: a.id || ('code_' + a.code), deleted: false, 'کد': a.code, 'نام': a.name,
+      code: a.code, name: a.name, type: a.type, 'وضعیت': a.active === false ? 'غیرفعال' : 'فعال'
     };
   }
 
@@ -123,7 +93,7 @@
 
   function mergeFromServer() {
     if (!token()) {
-      setBanner('موتور حسابداری: برای همگام‌سازی با سرور وارد شوید (همان لاگین سوئیت)', 'warn');
+      setBanner('موتور حسابداری: برای همگام‌سازی وارد شوید', 'warn');
       return Promise.resolve(false);
     }
     return Promise.all([
@@ -154,74 +124,54 @@
       });
       saveLocal(db);
       setBanner(
-        'موتور سرور فعال · حساب ' + (sum.accountCount || accounts.length) +
+        'موتور سرور · حساب ' + (sum.accountCount || accounts.length) +
         ' · سند ' + (sum.voucherCount || vouchers.length) +
-        ' · موقت ' + (sum.tempCount || 0) +
-        ' · قطعی ' + (sum.postedCount || 0) +
-        ' · گزارش‌ها: تراز/معین از سرور',
+        ' · موقت ' + (sum.tempCount || 0) + ' · قطعی ' + (sum.postedCount || 0) +
+        ' · روزنامه/کل/معین/تراز از سرور',
         'ok'
       );
       return true;
     }).catch(function (e) {
-      setBanner('موتور سرور: ' + (e.message || e) + ' — گزارش محلی فعال است', 'warn');
+      setBanner('موتور: ' + (e.message || e), 'warn');
       return false;
     });
   }
 
   function ensureReportOptions() {
-    var tb = document.getElementById('p-rep-tb');
-    if (tb && !document.getElementById('tbIncludeTemp')) {
+    function addChk(panelId, id, label) {
+      var tb = document.getElementById(panelId);
+      if (!tb || document.getElementById(id)) return;
       var box = tb.querySelector('.filter-box') || tb.querySelector('.card');
-      if (box) {
-        var lab = document.createElement('label');
-        lab.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin:8px 0;font-size:13px';
-        lab.innerHTML = '<input type="checkbox" id="tbIncludeTemp"> لحاظ اسناد موقت در تراز سرور';
-        box.appendChild(lab);
-      }
+      if (!box) return;
+      var lab = document.createElement('label');
+      lab.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin:8px 0;font-size:13px';
+      lab.innerHTML = '<input type="checkbox" id="' + id + '"> ' + label;
+      box.appendChild(lab);
     }
-    var sl = document.getElementById('p-rep-sl');
-    if (sl && !document.getElementById('slIncludeTemp')) {
-      var box2 = sl.querySelector('.filter-box') || sl.querySelector('.card');
-      if (box2) {
-        var lab2 = document.createElement('label');
-        lab2.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin:8px 0;font-size:13px';
-        lab2.innerHTML = '<input type="checkbox" id="slIncludeTemp"> لحاظ اسناد موقت در معین سرور';
-        box2.appendChild(lab2);
-      }
-    }
+    addChk('p-rep-tb', 'tbIncludeTemp', 'لحاظ اسناد موقت در تراز سرور');
+    addChk('p-rep-sl', 'slIncludeTemp', 'لحاظ اسناد موقت در معین سرور');
+    addChk('p-rep-jnl', 'jnlIncludeTemp', 'لحاظ اسناد موقت در روزنامه سرور');
+    addChk('p-rep-gl', 'glIncludeTemp', 'لحاظ اسناد موقت در دفتر کل سرور');
   }
 
   function renderTrialFromServer() {
     var box = document.getElementById('tbBox');
-    if (!box) return Promise.resolve(false);
-    if (!token()) {
-      box.innerHTML = '<p class="note">برای تراز سرور وارد شوید. در حال استفاده از محاسبه محلی…</p>';
-      return Promise.resolve(false);
-    }
-    var includeTemp = document.getElementById('tbIncludeTemp') && document.getElementById('tbIncludeTemp').checked;
-    var q = includeTemp ? '?all=1' : '';
-    box.innerHTML = '<p class="empty">در حال دریافت تراز از سرور…</p>';
-    return api('/api/accounting/trial-balance' + q).then(function (r) {
+    if (!box || !token()) return Promise.resolve(false);
+    var all = document.getElementById('tbIncludeTemp') && document.getElementById('tbIncludeTemp').checked;
+    box.innerHTML = '<p class="empty">تراز از سرور…</p>';
+    return api('/api/accounting/trial-balance' + (all ? '?all=1' : '')).then(function (r) {
       var rows = r.rows || [];
-      if (!rows.length) {
-        box.innerHTML = '<p class="empty">ردیف تراز خالی است (هنوز سند قطعی روی سرور نیست)</p>';
-        return true;
-      }
-      var html = '<p class="note">منبع: موتور سرور · ' + (includeTemp ? 'همه اسناد' : 'فقط قطعی') +
-        ' · ' + (r.balanced ? 'متوازن ✓' : 'نامتوازن') + '</p>';
+      var html = '<p class="note">منبع سرور · ' + (all ? 'همه' : 'قطعی') + ' · ' + (r.balanced ? 'متوازن' : 'نامتوازن') + '</p>';
       html += '<table><thead><tr><th>کد</th><th>نام</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th></tr></thead><tbody>';
       rows.forEach(function (x) {
         html += '<tr><td>' + x.code + '</td><td>' + (x.name || '') + '</td><td>' + faNum(x.debit) +
           '</td><td>' + faNum(x.credit) + '</td><td>' + faNum(x.balance) + '</td></tr>';
       });
-      html += '</tbody><tfoot><tr><td colspan="2">جمع</td><td>' + faNum(r.totalDebit) +
-        '</td><td>' + faNum(r.totalCredit) + '</td><td></td></tr></tfoot></table>';
-      box.innerHTML = html;
+      html += '</tbody><tfoot><tr><td colspan="2">جمع</td><td>' + faNum(r.totalDebit) + '</td><td>' +
+        faNum(r.totalCredit) + '</td><td></td></tr></tfoot></table>';
+      box.innerHTML = html || '<p class="empty">خالی</p>';
       return true;
-    }).catch(function (e) {
-      box.innerHTML = '<p class="note">خطا سرور: ' + e.message + ' — محاسبه محلی</p>';
-      return false;
-    });
+    }).catch(function () { return false; });
   }
 
   function renderSLFromServer() {
@@ -229,93 +179,142 @@
     var title = document.getElementById('slTitle');
     if (!box) return Promise.resolve(false);
     var code = (document.getElementById('slCode') && document.getElementById('slCode').value.trim()) || '';
-    if (!code) {
-      if (title) title.textContent = 'کد حساب معین را وارد کنید';
-      box.innerHTML = '<p class="empty">برای دفتر معین، کد حساب را وارد و بروزرسانی کنید</p>';
-      return Promise.resolve(true);
-    }
-    if (!token()) {
-      box.innerHTML = '<p class="note">برای معین سرور وارد شوید. محاسبه محلی…</p>';
-      return Promise.resolve(false);
-    }
-    var includeTemp = document.getElementById('slIncludeTemp') && document.getElementById('slIncludeTemp').checked;
-    var q = '?code=' + encodeURIComponent(code) + (includeTemp ? '&all=1' : '');
-    box.innerHTML = '<p class="empty">در حال دریافت معین از سرور…</p>';
-    return api('/api/accounting/ledger' + q).then(function (r) {
+    if (!code) { box.innerHTML = '<p class="empty">کد حساب را وارد کنید</p>'; return Promise.resolve(true); }
+    if (!token()) return Promise.resolve(false);
+    var all = document.getElementById('slIncludeTemp') && document.getElementById('slIncludeTemp').checked;
+    box.innerHTML = '<p class="empty">معین از سرور…</p>';
+    return api('/api/accounting/ledger?code=' + encodeURIComponent(code) + (all ? '&all=1' : '')).then(function (r) {
+      if (title) title.textContent = 'معین ' + code + ' · مانده ' + faNum(r.balance) + ' · سرور';
       var entries = r.entries || [];
-      if (title) title.textContent = 'معین ' + code + ' · مانده ' + faNum(r.balance) + ' · منبع سرور';
-      if (!entries.length) {
-        box.innerHTML = '<p class="empty">گردشی برای این حساب روی سرور نیست</p>';
-        return true;
-      }
       var html = '<table><thead><tr><th>سند</th><th>تاریخ</th><th>شرح</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th></tr></thead><tbody>';
       entries.forEach(function (e) {
         html += '<tr><td>' + (e.number || '') + '</td><td>' + (e.dateFa || '') + '</td><td>' +
-          (e.description || e.lineDesc || '') + '</td><td>' + faNum(e.debit) + '</td><td>' +
-          faNum(e.credit) + '</td><td>' + faNum(e.runningBalance) + '</td></tr>';
+          (e.description || '') + '</td><td>' + faNum(e.debit) + '</td><td>' + faNum(e.credit) +
+          '</td><td>' + faNum(e.runningBalance) + '</td></tr>';
       });
       html += '</tbody></table>';
-      box.innerHTML = html;
+      box.innerHTML = entries.length ? html : '<p class="empty">گردشی نیست</p>';
       return true;
-    }).catch(function (e) {
-      box.innerHTML = '<p class="note">خطا سرور: ' + e.message + '</p>';
-      return false;
-    });
+    }).catch(function () { return false; });
+  }
+
+  function renderJournalFromServer() {
+    var box = document.getElementById('jnlBox');
+    if (!box || !token()) return Promise.resolve(false);
+    var all = document.getElementById('jnlIncludeTemp') && document.getElementById('jnlIncludeTemp').checked;
+    box.innerHTML = '<p class="empty">روزنامه از سرور…</p>';
+    return api('/api/accounting/journal' + (all ? '?all=1' : '')).then(function (r) {
+      var rows = r.rows || [];
+      var html = '<p class="note">منبع سرور · ' + (all ? 'همه' : 'قطعی') + '</p>';
+      html += '<table><thead><tr><th>سند</th><th>تاریخ</th><th>کد</th><th>شرح</th><th>بدهکار</th><th>بستانکار</th><th>وضعیت</th></tr></thead><tbody>';
+      rows.forEach(function (x) {
+        html += '<tr><td>' + x.number + '</td><td>' + (x.dateFa || '') + '</td><td>' + x.code +
+          '</td><td>' + (x.lineDesc || x.description || '') + '</td><td>' + faNum(x.debit) +
+          '</td><td>' + faNum(x.credit) + '</td><td>' + (x.statusFa || x.status) + '</td></tr>';
+      });
+      html += '</tbody><tfoot><tr><td colspan="4">جمع</td><td>' + faNum(r.totalDebit) +
+        '</td><td>' + faNum(r.totalCredit) + '</td><td></td></tr></tfoot></table>';
+      box.innerHTML = rows.length ? html : '<p class="empty">ردیف روزنامه نیست</p>';
+      return true;
+    }).catch(function () { return false; });
+  }
+
+  function renderGLFromServer() {
+    var box = document.getElementById('glBox');
+    if (!box || !token()) return Promise.resolve(false);
+    var all = document.getElementById('glIncludeTemp') && document.getElementById('glIncludeTemp').checked;
+    box.innerHTML = '<p class="empty">دفتر کل از سرور…</p>';
+    return api('/api/accounting/general-ledger' + (all ? '?all=1' : '')).then(function (r) {
+      var sections = r.sections || [];
+      var html = '<p class="note">منبع سرور · حساب‌های دارای گردش: ' + sections.length + '</p>';
+      sections.forEach(function (sec) {
+        html += '<div style="margin:12px 0;padding:8px;border:1px solid #cbd5e1;border-radius:8px">';
+        html += '<b>' + sec.code + ' — ' + (sec.name || '') + '</b> · مانده ' + faNum(sec.balance);
+        html += '<table><thead><tr><th>سند</th><th>شرح</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th></tr></thead><tbody>';
+        (sec.entries || []).forEach(function (e) {
+          html += '<tr><td>' + (e.number || '') + '</td><td>' + (e.description || '') +
+            '</td><td>' + faNum(e.debit) + '</td><td>' + faNum(e.credit) +
+            '</td><td>' + faNum(e.runningBalance) + '</td></tr>';
+        });
+        html += '</tbody></table></div>';
+      });
+      box.innerHTML = sections.length ? html : '<p class="empty">گردش در دفتر کل نیست</p>';
+      return true;
+    }).catch(function () { return false; });
   }
 
   function hookReports() {
     ensureReportOptions();
-
-    function wrapGlobal(name, serverFn) {
-      var localFn = window[name];
-      window[name] = function () {
-        serverFn().then(function (ok) {
-          if (!ok && typeof localFn === 'function') localFn();
-        });
-      };
-      var map = {
-        __acctRenderTrial: 'btnTbRun',
-        __acctRenderSL: 'btnSlRun'
-      };
-      var btnId = map[name];
-      if (btnId) {
-        var btn = document.getElementById(btnId);
-        if (btn) {
-          btn.onclick = function () { window[name](); };
+    function install(name, serverFn, btnId) {
+      var tries = 0;
+      var t = setInterval(function () {
+        tries++;
+        var localFn = window[name];
+        if (typeof localFn === 'function' || tries > 40) {
+          clearInterval(t);
+          window[name] = function () {
+            serverFn().then(function (ok) {
+              if (!ok && typeof localFn === 'function') localFn();
+            });
+          };
+          var btn = document.getElementById(btnId);
+          if (btn) btn.onclick = function () { window[name](); };
+          ensureReportOptions();
         }
-      }
+      }, 200);
     }
+    install('__acctRenderTrial', renderTrialFromServer, 'btnTbRun');
+    install('__acctRenderSL', renderSLFromServer, 'btnSlRun');
+    install('__acctRenderJournal', renderJournalFromServer, 'btnJnlRun');
+    install('__acctRenderGL', renderGLFromServer, 'btnGlRun');
+  }
 
-    // Wait until classic script defines report functions
-    var tries = 0;
-    var timer = setInterval(function () {
-      tries++;
-      if (typeof window.__acctRenderTrial === 'function' || tries > 40) {
-        clearInterval(timer);
-        if (typeof window.__acctRenderTrial === 'function') {
-          wrapGlobal('__acctRenderTrial', renderTrialFromServer);
-        } else {
-          window.__acctRenderTrial = function () { renderTrialFromServer(); };
-          var b1 = document.getElementById('btnTbRun');
-          if (b1) b1.onclick = function () { window.__acctRenderTrial(); };
-        }
-        if (typeof window.__acctRenderSL === 'function') {
-          wrapGlobal('__acctRenderSL', renderSLFromServer);
-        } else {
-          window.__acctRenderSL = function () { renderSLFromServer(); };
-          var b2 = document.getElementById('btnSlRun');
-          if (b2) b2.onclick = function () { window.__acctRenderSL(); };
-        }
-        ensureReportOptions();
+  function installPostButtons() {
+    var list = document.getElementById('p-list-voucher');
+    if (!list || document.getElementById('btnEnginePost')) return;
+    var card = list.querySelector('.card') || list;
+    var bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:10px 0';
+    bar.innerHTML =
+      '<button type="button" class="btn btn-ok" id="btnEnginePost">قطعی‌سازی سند انتخاب‌شده (سرور)</button>' +
+      '<button type="button" class="btn btn-g" id="btnEngineUnpost">برگشت به موقت (سرور)</button>' +
+      '<span class="note" id="engineSelHint">یک ردیف از فهرست را انتخاب کنید</span>';
+    card.appendChild(bar);
+
+    document.addEventListener('click', function (e) {
+      var tr = e.target && e.target.closest ? e.target.closest('#p-list-voucher tr[data-id]') : null;
+      if (tr) {
+        selectedVoucherId = tr.getAttribute('data-id');
+        var hint = document.getElementById('engineSelHint');
+        if (hint) hint.textContent = 'انتخاب: ' + selectedVoucherId;
       }
-    }, 200);
+    });
+
+    document.getElementById('btnEnginePost').onclick = function () {
+      if (!selectedVoucherId) { alert('ابتدا یک سند را از فهرست انتخاب کنید'); return; }
+      if (!token()) { alert('ابتدا وارد سیستم شوید'); return; }
+      api('/api/accounting/vouchers/' + selectedVoucherId + '/post', { method: 'POST', body: {} })
+        .then(function (r) {
+          setBanner('سند قطعی شد: ' + ((r.voucher && r.voucher.number) || selectedVoucherId), 'ok');
+          return mergeFromServer();
+        })
+        .then(function () { location.reload(); })
+        .catch(function (e) { alert(e.message); });
+    };
+    document.getElementById('btnEngineUnpost').onclick = function () {
+      if (!selectedVoucherId) { alert('ابتدا یک سند را انتخاب کنید'); return; }
+      if (!token()) { alert('ابتدا وارد سیستم شوید'); return; }
+      api('/api/accounting/vouchers/' + selectedVoucherId + '/unpost', { method: 'POST', body: {} })
+        .then(function () { return mergeFromServer(); })
+        .then(function () { location.reload(); })
+        .catch(function (e) { alert(e.message); });
+    };
   }
 
   function collectLinesFromUi() {
     var body = document.getElementById('vBody');
     if (!body) return [];
-    var lines = [];
-    var rows = body.querySelectorAll('tr');
+    var lines = [], rows = body.querySelectorAll('tr');
     if (!rows.length) rows = body.children;
     Array.prototype.forEach.call(rows, function (row) {
       var inputs = row.querySelectorAll('input, select');
@@ -323,9 +322,8 @@
       var code = '', desc = '', debit = 0, credit = 0;
       inputs.forEach(function (inp) {
         var name = (inp.getAttribute('data-f') || inp.name || inp.className || '').toLowerCase();
-        var ph = (inp.placeholder || '').toLowerCase();
         var v = (inp.value || '').trim();
-        if (name.indexOf('code') >= 0 || name.indexOf('کد') >= 0 || ph.indexOf('کد') >= 0) code = v;
+        if (name.indexOf('code') >= 0 || name.indexOf('کد') >= 0) code = v;
         else if (name.indexOf('desc') >= 0 || name.indexOf('شرح') >= 0) desc = v;
         else if (name.indexOf('deb') >= 0 || name.indexOf('بدهکار') >= 0) debit = Number(String(v).replace(/,/g, '')) || 0;
         else if (name.indexOf('cre') >= 0 || name.indexOf('بستانکار') >= 0) credit = Number(String(v).replace(/,/g, '')) || 0;
@@ -340,52 +338,49 @@
     return lines;
   }
 
-  function dualWriteVoucher(post) {
+  function dualWriteVoucher() {
     if (!token()) return Promise.resolve(null);
-    var descEl = document.getElementById('vDesc');
-    var statusEl = document.getElementById('vStatus');
     var lines = collectLinesFromUi();
     if (!lines.length) return Promise.resolve(null);
+    var statusEl = document.getElementById('vStatus');
     var status = statusEl ? statusEl.value : 'موقت';
     var body = {
-      description: descEl ? descEl.value : '',
+      description: (document.getElementById('vDesc') && document.getElementById('vDesc').value) || '',
       lines: lines,
-      post: !!post || status === 'قطعی' || status === 'دائم',
+      post: status === 'قطعی' || status === 'دائم',
       source: 'accounting-html-bridge'
     };
     return api('/api/accounting/vouchers', { method: 'POST', body: body })
       .then(function (r) {
-        setBanner('سند روی سرور ثبت شد: ' + ((r.voucher && r.voucher.number) || ''), 'ok');
+        setBanner('سند سرور: ' + ((r.voucher && r.voucher.number) || ''), 'ok');
         return mergeFromServer();
       })
       .catch(function (e) {
-        setBanner('ثبت سرور ناموفق (محلی ذخیره شد): ' + e.message, 'warn');
+        setBanner('ثبت سرور ناموفق: ' + e.message, 'warn');
         return null;
       });
   }
 
   function hookSaveButtons() {
-    function wrap(id) {
+    ['btnSaveVoucher', 'btnSaveVoucherNew'].forEach(function (id) {
       var btn = document.getElementById(id);
       if (!btn || btn.__engineHooked) return;
       btn.__engineHooked = true;
       var prev = btn.onclick;
       btn.onclick = function (ev) {
-        var ret;
-        if (typeof prev === 'function') ret = prev.call(btn, ev);
-        setTimeout(function () { dualWriteVoucher(false); }, 50);
+        var ret = typeof prev === 'function' ? prev.call(btn, ev) : undefined;
+        setTimeout(function () { dualWriteVoucher(); }, 50);
         return ret;
       };
-    }
-    wrap('btnSaveVoucher');
-    wrap('btnSaveVoucherNew');
+    });
   }
 
   function boot() {
-    setBanner('در حال اتصال موتور حسابداری سرور (گزارش‌ها)…', 'info');
+    setBanner('اتصال موتور v3…', 'info');
     hookSaveButtons();
     setTimeout(hookSaveButtons, 800);
     hookReports();
+    setTimeout(installPostButtons, 500);
     mergeFromServer();
   }
 
