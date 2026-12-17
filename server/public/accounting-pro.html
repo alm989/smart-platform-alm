@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>حسابداری حرفه‌ای — Smart Suite</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--text:#e2e8f0;--muted:#94a3b8;--acc:#38bdf8;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171}
+*{box-sizing:border-box}body{margin:0;font-family:Tahoma,Segoe UI,sans-serif;background:var(--bg);color:var(--text)}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line);background:#111827}
+h1{margin:0;font-size:1.15rem}.muted{color:var(--muted);font-size:.85rem}
+.wrap{max-width:1200px;margin:0 auto;padding:16px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.tabs button{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+.tabs button.on{border-color:var(--acc);color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+.kpi b{display:block;font-size:1.2rem;margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+label{display:block;font-size:.85rem;color:var(--muted);margin:8px 0 4px}
+input,select,textarea{width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:#0b1220;color:var(--text)}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{border-bottom:1px solid var(--line);padding:8px;text-align:right}
+button.primary{background:var(--acc);color:#0f172a;border:none;border-radius:8px;padding:9px 14px;font-weight:700;cursor:pointer}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 12px;cursor:pointer}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.row>*{flex:1;min-width:120px}.msg{margin:8px 0;padding:8px 10px;border-radius:8px}.ok{background:#052e16;color:var(--ok)}.err{background:#450a0a;color:var(--bad)}
+.login{max-width:360px;margin:40px auto}.hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>دفتر حسابداری (موتور دوطرفه)</h1>
+    <div class="muted">ذخیره روی سرور · سند موقت/قطعی · تراز آزمایشی</div>
+  </div>
+  <div class="muted" id="userBox">خارج</div>
+</header>
+<div class="wrap">
+  <div id="loginCard" class="card login">
+    <h2>ورود</h2>
+    <label>کاربر</label><input id="u" value="admin"/>
+    <label>رمز</label><input id="p" type="password" value="admin"/>
+    <label>پین</label><input id="pin" value="1234"/>
+    <p style="margin-top:12px"><button class="primary" id="btnLogin">ورود</button></p>
+    <div id="loginMsg"></div>
+  </div>
+
+  <div id="app" class="hidden">
+    <div class="tabs">
+      <button class="on" data-tab="dash">داشبورد</button>
+      <button data-tab="accounts">حساب‌ها</button>
+      <button data-tab="voucher">سند جدید</button>
+      <button data-tab="list">اسناد</button>
+      <button data-tab="tb">تراز آزمایشی</button>
+      <button data-tab="ledger">معین</button>
+    </div>
+    <div id="msg"></div>
+
+    <section id="tab-dash">
+      <div class="grid" id="kpis"></div>
+      <div class="card"><button class="ghost" id="btnRefresh">بازنشانی</button>
+        <a class="ghost" style="display:inline-block;padding:8px 12px;text-decoration:none" href="/accounting.html">نسخه قبلی UI</a>
+        <a class="ghost" style="display:inline-block;padding:8px 12px;text-decoration:none" href="/suite.html">بازگشت به سوئیت</a>
+      </div>
+    </section>
+
+    <section id="tab-accounts" class="hidden">
+      <div class="card">
+        <h3>افزودن حساب</h3>
+        <div class="row">
+          <div><label>کد</label><input id="accCode" placeholder="6105"/></div>
+          <div><label>نام</label><input id="accName" placeholder="هزینه اینترنت"/></div>
+          <div><label>نوع</label>
+            <select id="accType">
+              <option value="asset">دارایی</option>
+              <option value="liability">بدهی</option>
+              <option value="equity">حقوق صاحبان سهام</option>
+              <option value="income">درآمد</option>
+              <option value="expense" selected>هزینه</option>
+            </select>
+          </div>
+          <div><button class="primary" id="btnAddAcc">ثبت حساب</button></div>
+        </div>
+      </div>
+      <div class="card"><table><thead><tr><th>کد</th><th>نام</th><th>نوع</th></tr></thead><tbody id="accBody"></tbody></table></div>
+    </section>
+
+    <section id="tab-voucher" class="hidden">
+      <div class="card">
+        <label>شرح سند</label><input id="vDesc" placeholder="مثلاً ثبت هزینه اداری"/>
+        <div id="lines"></div>
+        <p><button class="ghost" id="btnAddLine">+ ردیف</button>
+           <button class="primary" id="btnSaveTemp">ذخیره موقت</button>
+           <button class="primary" id="btnSavePost">ذخیره و قطعی</button></p>
+        <div class="muted" id="balanceHint"></div>
+      </div>
+    </section>
+
+    <section id="tab-list" class="hidden">
+      <div class="card"><table><thead><tr><th>شماره</th><th>تاریخ</th><th>شرح</th><th>بدهکار</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="vBody"></tbody></table></div>
+    </section>
+
+    <section id="tab-tb" class="hidden">
+      <div class="card">
+        <label><input type="checkbox" id="tbAll"/> لحاظ اسناد موقت هم</label>
+        <button class="ghost" id="btnTb">محاسبه تراز</button>
+        <table style="margin-top:10px"><thead><tr><th>کد</th><th>نام</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th></tr></thead><tbody id="tbBody"></tbody></table>
+        <div id="tbFoot" class="muted"></div>
+      </div>
+    </section>
+
+    <section id="tab-ledger" class="hidden">
+      <div class="card">
+        <div class="row">
+          <div><label>کد حساب</label><input id="ledCode" value="6101"/></div>
+          <div><button class="primary" id="btnLed">نمایش معین</button></div>
+        </div>
+        <table style="margin-top:10px"><thead><tr><th>سند</th><th>شرح</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th></tr></thead><tbody id="ledBody"></tbody></table>
+      </div>
+    </section>
+  </div>
+</div>
+<script>
+(function(){
+  var token = sessionStorage.getItem('ss_token') || '';
+  var $ = function(id){ return document.getElementById(id); };
+  function fmt(n){ return (Number(n)||0).toLocaleString('fa-IR'); }
+  function showMsg(t, ok){ var el=$('msg'); el.className='msg '+(ok?'ok':'err'); el.textContent=t; }
+  async function api(path, opts){
+    opts = opts || {};
+    var headers = Object.assign({'Content-Type':'application/json; charset=utf-8'}, opts.headers||{});
+    if (token) headers.Authorization = 'Bearer ' + token;
+    var res = await fetch(path, Object.assign({}, opts, { headers: headers }));
+    var data = await res.json().catch(function(){ return { ok:false, error:'پاسخ نامعتبر' }; });
+    if (!res.ok) throw new Error(data.error || ('HTTP '+res.status));
+    return data;
+  }
+  function setAuthed(on, user){
+    $('loginCard').classList.toggle('hidden', on);
+    $('app').classList.toggle('hidden', !on);
+    $('userBox').textContent = on ? ('کاربر: ' + (user||'admin')) : 'خارج';
+  }
+  $('btnLogin').onclick = async function(){
+    try{
+      var body = { user:$('u').value, pass:$('p').value, pin:$('pin').value };
+      var r = await api('/api/auth/login', { method:'POST', body: JSON.stringify(body) });
+      token = r.token; sessionStorage.setItem('ss_token', token);
+      setAuthed(true, r.user && r.user.user);
+      await refreshAll();
+    }catch(e){ $('loginMsg').innerHTML = '<div class="msg err">'+e.message+'</div>'; }
+  };
+  document.querySelectorAll('.tabs button').forEach(function(btn){
+    btn.onclick = function(){
+      document.querySelectorAll('.tabs button').forEach(function(b){ b.classList.remove('on'); });
+      btn.classList.add('on');
+      ['dash','accounts','voucher','list','tb','ledger'].forEach(function(t){
+        $('tab-'+t).classList.toggle('hidden', btn.getAttribute('data-tab')!==t);
+      });
+    };
+  });
+  async function refreshDash(){
+    var s = await api('/api/accounting/summary');
+    $('kpis').innerHTML = [
+      ['حساب‌ها', s.accountCount],
+      ['کل اسناد', s.voucherCount],
+      ['موقت', s.tempCount],
+      ['قطعی', s.postedCount],
+      ['تراز قطعی', s.trialBalanced ? 'متوازن' : 'نامتوازن']
+    ].map(function(x){ return '<div class="kpi"><span class="muted">'+x[0]+'</span><b>'+x[1]+'</b></div>'; }).join('');
+  }
+  async function refreshAccounts(){
+    var r = await api('/api/accounting/accounts');
+    $('accBody').innerHTML = (r.items||[]).map(function(a){
+      return '<tr><td>'+a.code+'</td><td>'+a.name+'</td><td>'+a.type+'</td></tr>';
+    }).join('');
+  }
+  async function refreshVouchers(){
+    var r = await api('/api/accounting/vouchers');
+    $('vBody').innerHTML = (r.items||[]).map(function(v){
+      var ops = '';
+      if (v.status==='temp') ops += '<button data-act="post" data-id="'+v.id+'">قطعی</button> ';
+      if (v.status==='posted') ops += '<button data-act="unpost" data-id="'+v.id+'">موقت</button> ';
+      ops += '<button data-act="delete" data-id="'+v.id+'">حذف</button>';
+      return '<tr><td>'+v.number+'</td><td>'+v.dateFa+'</td><td>'+v.description+'</td><td>'+fmt(v.debit)+'</td><td>'+v.statusFa+'</td><td>'+ops+'</td></tr>';
+    }).join('') || '<tr><td colspan="6">سندی نیست</td></tr>';
+    $('vBody').querySelectorAll('button').forEach(function(b){
+      b.onclick = async function(){
+        try{
+          await api('/api/accounting/vouchers/'+b.getAttribute('data-id')+'/'+b.getAttribute('data-act'), { method:'POST', body:'{}' });
+          showMsg('انجام شد', true); await refreshAll();
+        }catch(e){ showMsg(e.message, false); }
+      };
+    });
+  }
+  function addLine(code, debit, credit){
+    var div = document.createElement('div');
+    div.className = 'row';
+    div.innerHTML = '<div><label>کد</label><input class="lc" value="'+(code||'')+'"/></div>'+
+      '<div><label>شرح ردیف</label><input class="ld"/></div>'+
+      '<div><label>بدهکار</label><input class="ldeb" type="number" value="'+(debit||'')+'"/></div>'+
+      '<div><label>بستانکار</label><input class="lcre" type="number" value="'+(credit||'')+'"/></div>';
+    $('lines').appendChild(div);
+  }
+  $('btnAddLine').onclick = function(){ addLine('','',''); updateBal(); };
+  function collectLines(){
+    return Array.prototype.map.call(document.querySelectorAll('#lines .row'), function(row){
+      return {
+        code: row.querySelector('.lc').value.trim(),
+        desc: row.querySelector('.ld').value.trim(),
+        debit: Number(row.querySelector('.ldeb').value||0),
+        credit: Number(row.querySelector('.lcre').value||0)
+      };
+    });
+  }
+  function updateBal(){
+    var lines = collectLines();
+    var d=0,c=0; lines.forEach(function(l){ d+=l.debit; c+=l.credit; });
+    $('balanceHint').textContent = 'جمع بدهکار: '+fmt(d)+' | بستانکار: '+fmt(c)+(Math.abs(d-c)<0.01?' ✓ تراز':' — ناتراز');
+  }
+  $('lines').addEventListener('input', updateBal);
+  async function saveVoucher(post){
+    try{
+      var body = { description: $('vDesc').value, lines: collectLines(), post: !!post };
+      var r = await api('/api/accounting/vouchers', { method:'POST', body: JSON.stringify(body) });
+      showMsg('سند '+r.voucher.number+' ثبت شد ('+r.voucher.statusFa+')', true);
+      $('vDesc').value=''; $('lines').innerHTML=''; addLine('6101','',''); addLine('1101','',''); updateBal();
+      await refreshAll();
+    }catch(e){ showMsg(e.message, false); }
+  }
+  $('btnSaveTemp').onclick = function(){ saveVoucher(false); };
+  $('btnSavePost').onclick = function(){ saveVoucher(true); };
+  $('btnAddAcc').onclick = async function(){
+    try{
+      await api('/api/accounting/accounts', { method:'POST', body: JSON.stringify({ code:$('accCode').value, name:$('accName').value, type:$('accType').value }) });
+      showMsg('حساب اضافه شد', true); $('accCode').value=''; $('accName').value=''; await refreshAccounts(); await refreshDash();
+    }catch(e){ showMsg(e.message, false); }
+  };
+  $('btnTb').onclick = async function(){
+    try{
+      var q = $('tbAll').checked ? '?all=1' : '';
+      var r = await api('/api/accounting/trial-balance'+q);
+      $('tbBody').innerHTML = (r.rows||[]).map(function(x){
+        return '<tr><td>'+x.code+'</td><td>'+x.name+'</td><td>'+fmt(x.debit)+'</td><td>'+fmt(x.credit)+'</td><td>'+fmt(x.balance)+'</td></tr>';
+      }).join('');
+      $('tbFoot').textContent = 'جمع بدهکار '+fmt(r.totalDebit)+' | بستانکار '+fmt(r.totalCredit)+' | '+(r.balanced?'متوازن':'نامتوازن');
+    }catch(e){ showMsg(e.message, false); }
+  };
+  $('btnLed').onclick = async function(){
+    try{
+      var r = await api('/api/accounting/ledger?code='+encodeURIComponent($('ledCode').value));
+      $('ledBody').innerHTML = (r.entries||[]).map(function(e){
+        return '<tr><td>'+e.number+'</td><td>'+e.description+'</td><td>'+fmt(e.debit)+'</td><td>'+fmt(e.credit)+'</td><td>'+fmt(e.runningBalance)+'</td></tr>';
+      }).join('') || '<tr><td colspan="5">گردشی نیست</td></tr>';
+    }catch(e){ showMsg(e.message, false); }
+  };
+  async function refreshAll(){ await refreshDash(); await refreshAccounts(); await refreshVouchers(); }
+  $('btnRefresh').onclick = function(){ refreshAll().catch(function(e){ showMsg(e.message,false); }); };
+  addLine('6101','','');
+  addLine('1101','','');
+  updateBal();
+  if (token) {
+    api('/api/me').then(function(r){ setAuthed(true, r.user && r.user.user); return refreshAll(); }).catch(function(){ token=''; sessionStorage.removeItem('ss_token'); setAuthed(false); });
+  }
+})();
+</script>
+</body>
+</html>
