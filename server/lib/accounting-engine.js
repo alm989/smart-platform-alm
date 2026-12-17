@@ -1,0 +1,401 @@
+/**
+ * Accounting engine — double-entry, Persian chart, trial balance
+ * Compatible with data/modules/accounting.json (payload.stores.code + voucher)
+ */
+'use strict';
+
+const DEFAULT_CHART = [
+  { code: '1101', name: 'صندوق', type: 'asset', active: true },
+  { code: '1102', name: 'بانک', type: 'asset', active: true },
+  { code: '1103', name: 'تنخواه', type: 'asset', active: true },
+  { code: '1201', name: 'حساب‌های دریافتنی', type: 'asset', active: true },
+  { code: '1301', name: 'موجودی کالا', type: 'asset', active: true },
+  { code: '1401', name: 'پیش‌پرداخت‌ها', type: 'asset', active: true },
+  { code: '1501', name: 'دارایی ثابت', type: 'asset', active: true },
+  { code: '2101', name: 'حساب‌های پرداختنی', type: 'liability', active: true },
+  { code: '2201', name: 'مالیات پرداختنی', type: 'liability', active: true },
+  { code: '2301', name: 'حقوق پرداختنی', type: 'liability', active: true },
+  { code: '3101', name: 'سرمایه', type: 'equity', active: true },
+  { code: '3201', name: 'سود انباشته', type: 'equity', active: true },
+  { code: '4101', name: 'درآمد فروش', type: 'income', active: true },
+  { code: '4201', name: 'سایر درآمدها', type: 'income', active: true },
+  { code: '5101', name: 'بهای تمام‌شده کالای فروش‌رفته', type: 'expense', active: true },
+  { code: '5102', name: 'حقوق و دستمزد', type: 'expense', active: true },
+  { code: '6101', name: 'هزینه‌های اداری و عمومی', type: 'expense', active: true },
+  { code: '6102', name: 'هزینه اجاره', type: 'expense', active: true },
+  { code: '6103', name: 'هزینه آب و برق و گاز', type: 'expense', active: true },
+  { code: '6104', name: 'هزینه استهلاک', type: 'expense', active: true }
+];
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function uid(prefix) {
+  return (prefix || 'id') + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+}
+
+function toNum(v) {
+  const n = Number(String(v == null ? '' : v).replace(/,/g, '').replace(/[^\d.-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function jalaliApprox(d) {
+  try {
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+      year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(d || new Date());
+  } catch (e) {
+    return '';
+  }
+}
+
+function normalizeDb(raw) {
+  const wrap = raw && typeof raw === 'object' ? raw : {};
+  let payload = wrap.payload;
+  if (!payload || typeof payload !== 'object') {
+    payload = {
+      version: 3,
+      stores: { code: [], voucher: [] },
+      meta: { engine: 'accounting-engine-v1' }
+    };
+  }
+  if (!payload.stores) payload.stores = {};
+  if (!Array.isArray(payload.stores.code)) payload.stores.code = [];
+  if (!Array.isArray(payload.stores.voucher)) payload.stores.voucher = [];
+  return {
+    version: wrap.version || 1,
+    updatedAt: wrap.updatedAt || null,
+    updatedBy: wrap.updatedBy || null,
+    payload
+  };
+}
+
+function ensureChart(db) {
+  const codes = db.payload.stores.code;
+  if (codes.length === 0) {
+    DEFAULT_CHART.forEach((a) => {
+      codes.push({
+        id: 'seed_' + a.code,
+        deleted: false,
+        code: a.code,
+        name: a.name,
+        type: a.type,
+        active: true,
+        'کد': a.code,
+        'نام': a.name,
+        'وضعیت': 'فعال'
+      });
+    });
+  }
+  return db;
+}
+
+function listAccounts(db) {
+  return (db.payload.stores.code || [])
+    .filter((x) => x && !x.deleted)
+    .map((x) => ({
+      id: x.id,
+      code: String(x.code || x['کد'] || ''),
+      name: String(x.name || x['نام'] || ''),
+      type: x.type || 'other',
+      active: x.active !== false && x['وضعیت'] !== 'غیرفعال'
+    }))
+    .filter((x) => x.code)
+    .sort((a, b) => a.code.localeCompare(b.code, 'en'));
+}
+
+function addAccount(db, body, user) {
+  const code = String(body.code || '').trim();
+  const name = String(body.name || '').trim();
+  if (!/^\d{3,6}$/.test(code)) {
+    return { ok: false, error: 'کد حساب باید ۳ تا ۶ رقم باشد' };
+  }
+  if (!name) return { ok: false, error: 'نام حساب الزامی است' };
+  const exists = listAccounts(db).some((a) => a.code === code);
+  if (exists) return { ok: false, error: 'کد حساب تکراری است' };
+  const row = {
+    id: uid('acc'),
+    deleted: false,
+    code,
+    name,
+    type: String(body.type || 'other'),
+    active: true,
+    'کد': code,
+    'نام': name,
+    'وضعیت': 'فعال',
+    at: nowIso(),
+    by: user || 'admin'
+  };
+  db.payload.stores.code.push(row);
+  return { ok: true, account: listAccounts(db).find((a) => a.code === code) };
+}
+
+function listVouchers(db, opts) {
+  opts = opts || {};
+  let rows = (db.payload.stores.voucher || []).filter((v) => v && !v.deleted);
+  if (opts.status) {
+    rows = rows.filter((v) => String(v.status || v['وضعیت'] || '') === opts.status
+      || (opts.status === 'موقت' && (v.status === 'temp' || v['وضعیت'] === 'موقت'))
+      || (opts.status === 'قطعی' && (v.status === 'posted' || v['وضعیت'] === 'قطعی')));
+  }
+  return rows.map(normalizeVoucherView);
+}
+
+function normalizeVoucherView(v) {
+  const lines = Array.isArray(v.lines) ? v.lines
+    : (Array.isArray(v['ردیه‌ها']) ? v['ردیه‌ها'] : (Array.isArray(v['ردیف‌ها']) ? v['ردیف‌ها'] : []));
+  const mapped = lines.map((l) => ({
+    code: String(l.code || ''),
+    desc: String(l.desc || l.name || ''),
+    debit: toNum(l.debit),
+    credit: toNum(l.credit)
+  }));
+  const debit = mapped.reduce((s, l) => s + l.debit, 0);
+  const credit = mapped.reduce((s, l) => s + l.credit, 0);
+  return {
+    id: v.id,
+    number: String(v.number || v['شماره'] || ''),
+    date: v.date || v.at || '',
+    dateFa: v.dateFa || v['تاریخ'] || '',
+    type: v.type || v['نوع'] || 'عمومی',
+    status: v.status || (v['وضعیت'] === 'قطعی' ? 'posted' : 'temp'),
+    statusFa: v['وضعیت'] || (v.status === 'posted' ? 'قطعی' : 'موقت'),
+    description: v.description || v['شرح'] || '',
+    debit,
+    credit,
+    balanced: Math.abs(debit - credit) < 0.01,
+    lines: mapped,
+    source: v.source || '',
+    by: v.by || '',
+    at: v.at || ''
+  };
+}
+
+function validateLines(lines, accounts) {
+  if (!Array.isArray(lines) || lines.length < 2) {
+    return { ok: false, error: 'حداقل دو ردیف بدهکار/بستانکار لازم است' };
+  }
+  const codeSet = new Set(accounts.map((a) => a.code));
+  let debit = 0;
+  let credit = 0;
+  const clean = [];
+  for (const l of lines) {
+    const code = String(l.code || '').trim();
+    const d = toNum(l.debit);
+    const c = toNum(l.credit);
+    if (!codeSet.has(code)) {
+      return { ok: false, error: 'کد حساب نامعتبر: ' + code };
+    }
+    if (d < 0 || c < 0) return { ok: false, error: 'مبلغ منفی مجاز نیست' };
+    if (d > 0 && c > 0) return { ok: false, error: 'در یک ردیف فقط بدهکار یا بستانکار' };
+    if (d === 0 && c === 0) continue;
+    debit += d;
+    credit += c;
+    clean.push({
+      code,
+      desc: String(l.desc || l.name || ''),
+      debit: d,
+      credit: c
+    });
+  }
+  if (clean.length < 2) return { ok: false, error: 'حداقل دو ردیف با مبلغ لازم است' };
+  if (Math.abs(debit - credit) > 0.009) {
+    return { ok: false, error: 'سند تراز نیست. بدهکار=' + debit + ' بستانکار=' + credit };
+  }
+  return { ok: true, lines: clean, debit, credit };
+}
+
+function nextVoucherNumber(db) {
+  const nums = (db.payload.stores.voucher || [])
+    .map((v) => parseInt(String(v.number || v['شماره'] || '0'), 10))
+    .filter((n) => Number.isFinite(n));
+  const max = nums.length ? Math.max.apply(null, nums) : 0;
+  return String(max + 1);
+}
+
+function createVoucher(db, body, user) {
+  const accounts = listAccounts(db);
+  const v = validateLines(body.lines || body['ردیف‌ها'] || [], accounts);
+  if (!v.ok) return v;
+  const status = body.post === true || body.status === 'posted' ? 'posted' : 'temp';
+  const number = String(body.number || nextVoucherNumber(db));
+  const at = nowIso();
+  const dateFa = body.dateFa || jalaliApprox(new Date());
+  const desc = String(body.description || body['شرح'] || '').trim() || 'سند حسابداری';
+  const row = {
+    id: body.id || uid('vch'),
+    at,
+    by: user || 'admin',
+    deleted: false,
+    number,
+    date: at,
+    dateFa,
+    type: String(body.type || 'عمومی'),
+    status,
+    description: desc,
+    'شماره': number,
+    'تاریخ': dateFa,
+    'نوع': String(body.type || 'عمومی'),
+    'وضعیت': status === 'posted' ? 'قطعی' : 'موقت',
+    'شرح': desc,
+    'بدهکار': String(v.debit),
+    'بستانکار': String(v.credit),
+    'کد حساب': v.lines.map((l) => l.code).join('، '),
+    'ردیه‌ها': v.lines,
+    lines: v.lines,
+    source: body.source || 'accounting-ui',
+    confidence: body.confidence != null ? body.confidence : null
+  };
+  db.payload.stores.voucher.unshift(row);
+  return { ok: true, voucher: normalizeVoucherView(row) };
+}
+
+function setVoucherStatus(db, id, status, user) {
+  const list = db.payload.stores.voucher || [];
+  const idx = list.findIndex((v) => v && v.id === id);
+  if (idx < 0) return { ok: false, error: 'سند یافت نشد' };
+  const v = list[idx];
+  if (v.deleted) return { ok: false, error: 'سند حذف شده است' };
+  if (status === 'posted') {
+    const view = normalizeVoucherView(v);
+    if (!view.balanced) return { ok: false, error: 'سند تراز نیست' };
+    v.status = 'posted';
+    v['وضعیت'] = 'قطعی';
+  } else if (status === 'temp') {
+    v.status = 'temp';
+    v['وضعیت'] = 'موقت';
+  } else if (status === 'deleted') {
+    v.deleted = true;
+  } else {
+    return { ok: false, error: 'وضعیت نامعتبر' };
+  }
+  v.updatedAt = nowIso();
+  v.updatedBy = user || 'admin';
+  list[idx] = v;
+  return { ok: true, voucher: normalizeVoucherView(v) };
+}
+
+function trialBalance(db, opts) {
+  opts = opts || {};
+  const onlyPosted = opts.onlyPosted !== false;
+  const accounts = listAccounts(db);
+  const map = {};
+  accounts.forEach((a) => {
+    map[a.code] = { code: a.code, name: a.name, type: a.type, debit: 0, credit: 0 };
+  });
+  listVouchers(db).forEach((v) => {
+    if (onlyPosted && v.status !== 'posted') return;
+    if (v.status === 'deleted') return;
+    (v.lines || []).forEach((l) => {
+      if (!map[l.code]) {
+        map[l.code] = { code: l.code, name: l.desc || l.code, type: 'other', debit: 0, credit: 0 };
+      }
+      map[l.code].debit += l.debit;
+      map[l.code].credit += l.credit;
+    });
+  });
+  const rows = Object.keys(map).sort().map((code) => {
+    const r = map[code];
+    const bal = r.debit - r.credit;
+    return {
+      code: r.code,
+      name: r.name,
+      type: r.type,
+      debit: r.debit,
+      credit: r.credit,
+      balance: bal,
+      balanceSide: bal > 0 ? 'debit' : (bal < 0 ? 'credit' : 'zero')
+    };
+  }).filter((r) => r.debit || r.credit || opts.includeZero);
+  const totalDebit = rows.reduce((s, r) => s + r.debit, 0);
+  const totalCredit = rows.reduce((s, r) => s + r.credit, 0);
+  return {
+    ok: true,
+    onlyPosted,
+    rows,
+    totalDebit,
+    totalCredit,
+    balanced: Math.abs(totalDebit - totalCredit) < 0.01
+  };
+}
+
+function ledger(db, code, opts) {
+  opts = opts || {};
+  code = String(code || '').trim();
+  if (!code) return { ok: false, error: 'کد حساب لازم است' };
+  const onlyPosted = opts.onlyPosted !== false;
+  const entries = [];
+  listVouchers(db).forEach((v) => {
+    if (onlyPosted && v.status !== 'posted') return;
+    (v.lines || []).forEach((l) => {
+      if (l.code !== code) return;
+      entries.push({
+        voucherId: v.id,
+        number: v.number,
+        dateFa: v.dateFa,
+        description: v.description,
+        status: v.status,
+        debit: l.debit,
+        credit: l.credit,
+        lineDesc: l.desc
+      });
+    });
+  });
+  let run = 0;
+  entries.reverse();
+  const withRun = entries.map((e) => {
+    run += e.debit - e.credit;
+    return Object.assign({}, e, { runningBalance: run });
+  });
+  withRun.reverse();
+  return {
+    ok: true,
+    code,
+    entries: withRun,
+    balance: run
+  };
+}
+
+function summary(db) {
+  const accounts = listAccounts(db);
+  const vouchers = listVouchers(db);
+  const temp = vouchers.filter((v) => v.status === 'temp').length;
+  const posted = vouchers.filter((v) => v.status === 'posted').length;
+  const tb = trialBalance(db, { onlyPosted: true });
+  return {
+    ok: true,
+    accountCount: accounts.length,
+    voucherCount: vouchers.length,
+    tempCount: temp,
+    postedCount: posted,
+    trialBalanced: tb.balanced,
+    totalDebitPosted: tb.totalDebit,
+    totalCreditPosted: tb.totalCredit
+  };
+}
+
+function touch(db, user) {
+  db.version = (db.version || 0) + 1;
+  db.updatedAt = nowIso();
+  db.updatedBy = user || 'admin';
+  db.payload.version = (db.payload.version || 0) + 1;
+  db.payload.updatedAt = db.updatedAt;
+  return db;
+}
+
+module.exports = {
+  DEFAULT_CHART,
+  normalizeDb,
+  ensureChart,
+  listAccounts,
+  addAccount,
+  listVouchers,
+  createVoucher,
+  setVoucherStatus,
+  trialBalance,
+  ledger,
+  summary,
+  touch,
+  normalizeVoucherView
+};
