@@ -1,4 +1,4 @@
-/** /api/accounting/* routes v6 — P&L + BS + CSV + period lock */
+/** /api/accounting/* routes v7 — + opening voucher */
 'use strict';
 
 const path = require('path');
@@ -6,6 +6,7 @@ const engine = require('./accounting-engine');
 const pnl = require('./accounting-pnl');
 const bs = require('./accounting-balance-sheet');
 const locks = require('./accounting-period-lock');
+const opening = require('./accounting-opening');
 
 async function handle(ctx) {
   const {
@@ -51,6 +52,7 @@ async function handle(ctx) {
     if (!loadJson(fp, null)) saveDb(db, s.user);
     const sum = engine.summary(db);
     sum.periodLocks = locks.listLocks(db).length;
+    sum.lastOpening = (db.payload.meta && db.payload.meta.lastOpening) || null;
     send(res, 200, sum); return true;
   }
 
@@ -79,13 +81,8 @@ async function handle(ctx) {
     const db = loadDb();
     const dateIso = body.at || body.date || new Date().toISOString();
     const willPost = body.post === true || body.status === 'posted' || body['وضعیت'] === 'قطعی' || body['وضعیت'] === 'دائم';
-    if (willPost) {
-      const g = locks.guardDate(db, dateIso, 'ثبت قطعی سند');
-      if (!g.ok) { send(res, 400, g); return true; }
-    } else {
-      const g = locks.guardDate(db, dateIso, 'ثبت سند');
-      if (!g.ok) { send(res, 400, g); return true; }
-    }
+    const g = locks.guardDate(db, dateIso, willPost ? 'ثبت قطعی سند' : 'ثبت سند');
+    if (!g.ok) { send(res, 400, g); return true; }
     const r = engine.createVoucher(db, body, s.user);
     if (!r.ok) { send(res, 400, r); return true; }
     if (!r.skipped) saveDb(db, s.user);
@@ -97,7 +94,6 @@ async function handle(ctx) {
     const body = await readBody(req);
     const items = Array.isArray(body.items) ? body.items : (Array.isArray(body.vouchers) ? body.vouchers : []);
     const db = loadDb();
-    // filter locked
     const filtered = [];
     const blocked = [];
     items.forEach(function (it) {
@@ -226,6 +222,39 @@ async function handle(ctx) {
     send(res, 200, r); return true;
   }
 
+  // —— opening voucher ——
+  if (pathname === '/api/accounting/opening/suggest' && method === 'GET') {
+    if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
+    send(res, 200, opening.suggestFromBalanceSheet(loadDb(), {
+      onlyPosted: url.searchParams.get('all') !== '1'
+    })); return true;
+  }
+  if (pathname === '/api/accounting/opening' && method === 'POST') {
+    if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
+    const role = String(s.role || '');
+    if (role !== 'admin' && role !== 'ceo' && role !== 'manager') {
+      send(res, 403, { ok: false, error: 'فقط مدیر مجاز به سند افتتاحیه است' }); return true;
+    }
+    const body = await readBody(req);
+    if (!body || body.confirm !== true) {
+      send(res, 400, { ok: false, error: 'برای ثبت افتتاحیه confirm:true لازم است' }); return true;
+    }
+    const db = loadDb();
+    const dateIso = body.date || body.at || new Date().toISOString();
+    const g = locks.guardDate(db, dateIso, 'سند افتتاحیه');
+    if (!g.ok) { send(res, 400, g); return true; }
+    const r = opening.createOpeningVoucher(db, body, s.user);
+    if (!r.ok) { send(res, 400, r); return true; }
+    if (!r.skipped) saveDb(db, s.user);
+    try {
+      appendAudit({
+        action: 'opening_voucher', user: s.user,
+        voucherId: r.voucher && r.voucher.id
+      });
+    } catch (e) {}
+    send(res, 200, r); return true;
+  }
+
   // —— period locks ——
   if (pathname === '/api/accounting/period-locks' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
@@ -261,7 +290,7 @@ async function handle(ctx) {
   }
 
   if (pathname === '/api/accounting/health' && method === 'GET') {
-    send(res, 200, { ok: true, module: 'accounting', engine: 'v6-period-lock' }); return true;
+    send(res, 200, { ok: true, module: 'accounting', engine: 'v7-opening' }); return true;
   }
 
   send(res, 404, { ok: false, error: 'accounting api not found', path: pathname });
