@@ -1,6 +1,9 @@
-# Inject accounting-readable-fix.js into accounting.html
+# 1) Latin toFa in HTML source  2) inject readable-fix.js
 $ErrorActionPreference = 'Stop'
-$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$here = $PSScriptRoot
+& (Join-Path $here 'Apply-Accounting-LatinDigits.ps1')
+
+$root = Split-Path (Split-Path $here -Parent) -Parent
 if (-not (Test-Path (Join-Path $root 'server\public\accounting.html'))) { $root = 'D:\smart-platform-alm' }
 
 $files = @(
@@ -13,21 +16,16 @@ $utf8 = New-Object System.Text.UTF8Encoding $false
 
 foreach ($f in $files) {
   $txt = [System.IO.File]::ReadAllText($f, [System.Text.Encoding]::UTF8)
-  if ($txt -match 'accounting-readable-fix\.js') {
-    Write-Host "already: $f"
-    continue
-  }
-  if ($txt -match 'accounting-engine-bridge\.js"></script>') {
-    $txt = $txt -replace '(accounting-engine-bridge\.js"></script>)', ("`$1`r`n" + $tag)
-  } elseif ($txt -match 'accounting-encoding-ui\.js"></script>') {
-    $txt = $txt -replace '(accounting-encoding-ui\.js"></script>)', ("`$1`r`n" + $tag)
-  } elseif ($txt -match 'server-bridge\.js"></script>') {
-    $txt = $txt -replace '(server-bridge\.js"></script>)', ("`$1`r`n" + $tag)
-  } else {
-    Write-Host "WARN no anchor: $f"
-    continue
+  # ensure latest readable fix script tag exists once
+  if ($txt -notmatch 'accounting-readable-fix\.js') {
+    if ($txt -match 'accounting-engine-bridge\.js"></script>') {
+      $txt = $txt -replace '(accounting-engine-bridge\.js"></script>)', ("`$1`r`n" + $tag)
+    } elseif ($txt -match 'server-bridge\.js"></script>') {
+      $txt = $txt -replace '(server-bridge\.js"></script>)', ("`$1`r`n" + $tag)
+    }
   }
   [System.IO.File]::WriteAllText($f, $txt, $utf8)
-  Write-Host "patched: $f"
+  Write-Host "ok: $f"
 }
-Write-Host 'Done. Ctrl+F5 on accounting.html — clock/numbers should be Latin digits (readable).'
+Write-Host ''
+Write-Host 'Ctrl+F5 — clock must stay stable Latin digits (no blink).'
