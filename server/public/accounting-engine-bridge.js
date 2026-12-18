@@ -1,12 +1,13 @@
-/** Bridge v4: classic UI + push local vouchers + import effects */
+/** Bridge v5: auto KPI + local push + effects + reports */
 (function () {
   'use strict';
-  if (window.__acctEngineBridgeV4) return;
-  window.__acctEngineBridgeV4 = true;
+  if (window.__acctEngineBridgeV5) return;
+  window.__acctEngineBridgeV5 = true;
 
   var KEY = 'smart_mod_accounting_v2';
   var TOKEN_KEYS = ['smart_suite_api_token', 'ss_token'];
   var selectedVoucherId = null;
+  var lastSummary = null;
 
   function token() {
     for (var i = 0; i < TOKEN_KEYS.length; i++) {
@@ -77,10 +78,7 @@
   function localVoucherToPayload(v) {
     if (!v || v.deleted) return null;
     var lines = v.lines || v['ردیف‌ها'] || v['ردیه‌ها'] || [];
-    if (!Array.isArray(lines) || !lines.length) {
-      // try parse from کد حساب + amounts not possible; skip
-      return null;
-    }
+    if (!Array.isArray(lines) || !lines.length) return null;
     var mapped = lines.map(function (l) {
       return {
         code: String(l.code || l['کد'] || ''),
@@ -91,17 +89,51 @@
     }).filter(function (l) { return l.code && (l.debit || l.credit); });
     if (mapped.length < 2) return null;
     return {
-      id: v.id,
-      localId: v.id,
-      number: v['شماره'] || v.number,
-      dateFa: v['تاریخ'] || v.dateFa,
-      description: v['شرح'] || v.description || '',
-      type: v['نوع'] || v.type || 'عمومی',
-      status: (v['وضعیت'] === 'قطعی' || v['وضعیت'] === 'دائم' || v.status === 'posted') ? 'posted' : 'temp',
+      id: v.id, localId: v.id, number: v['شماره'] || v.number, dateFa: v['تاریخ'] || v.dateFa,
+      description: v['شرح'] || v.description || '', type: v['نوع'] || v.type || 'عمومی',
       post: (v['وضعیت'] === 'قطعی' || v['وضعیت'] === 'دائم' || v.status === 'posted'),
-      source: v.source || 'local-push',
-      lines: mapped
+      source: v.source || 'local-push', lines: mapped
     };
+  }
+
+  function renderServerKpi(sum) {
+    lastSummary = sum || lastSummary;
+    if (!lastSummary) return;
+    var s = lastSummary;
+    var host = document.getElementById('kpi');
+    if (host) {
+      var box = document.getElementById('kpi-server-engine');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'kpi-server-engine';
+        box.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin:10px 0 14px;width:100%';
+        host.parentNode.insertBefore(box, host.nextSibling);
+      }
+      function cell(n, l, color) {
+        return '<div style="min-width:110px;padding:10px 12px;border-radius:10px;background:#0f172a;color:#e2e8f0;border:1px solid #334155">' +
+          '<div style="font-size:18px;font-weight:700;color:' + (color || '#38bdf8') + '">' + faNum(n) + '</div>' +
+          '<div style="font-size:12px;opacity:.85">' + l + '</div></div>';
+      }
+      box.innerHTML =
+        '<div style="width:100%;font-size:13px;color:#64748b;margin-bottom:4px">شاخص‌های موتور سرور (زنده)</div>' +
+        cell(s.accountCount, 'حساب‌ها') +
+        cell(s.voucherCount, 'کل اسناد') +
+        cell(s.tempCount, 'موقت', '#fbbf24') +
+        cell(s.postedCount, 'قطعی', '#34d399') +
+        cell(s.importedEffects || 0, 'اثر واردشده', '#a78bfa') +
+        cell(s.totalDebitPosted || 0, 'بدهکار قطعی') +
+        cell(s.totalCreditPosted || 0, 'بستانکار قطعی') +
+        '<div style="min-width:110px;padding:10px 12px;border-radius:10px;background:' +
+          (s.trialBalanced ? '#064e3b' : '#7f1d1d') + ';color:#fff">' +
+          '<div style="font-size:16px;font-weight:700">' + (s.trialBalanced ? 'متوازن' : 'نامتوازن') + '</div>' +
+          '<div style="font-size:12px">تراز آزمایشی</div></div>';
+    }
+    var meta = document.getElementById('dashMeta');
+    if (meta && s) {
+      meta.textContent = (meta.textContent || '').split(' · موتور:')[0] +
+        ' · موتور: سند ' + (s.voucherCount || 0) + ' | قطعی ' + (s.postedCount || 0) +
+        ' | تراز ' + (s.trialBalanced ? 'OK' : 'NO');
+    }
   }
 
   function setBanner(text, kind) {
@@ -120,7 +152,7 @@
     el.innerHTML = text +
       ' <button type="button" id="acct-engine-sync" style="margin-right:6px;padding:4px 10px;cursor:pointer">همگام از سرور</button>' +
       ' <button type="button" id="acct-engine-push" style="margin-right:6px;padding:4px 10px;cursor:pointer">ارسال اسناد محلی</button>' +
-      ' <button type="button" id="acct-engine-effects" style="margin-right:6px;padding:4px 10px;cursor:pointer">ورود اثرات ماژول</button>' +
+      ' <button type="button" id="acct-engine-effects" style="margin-right:6px;padding:4px 10px;cursor:pointer">ورود اثرات</button>' +
       ' <a href="/accounting-pro.html" style="margin-right:8px">موتور خالص</a>';
     var b1 = document.getElementById('acct-engine-sync');
     var b2 = document.getElementById('acct-engine-push');
@@ -162,11 +194,12 @@
         else db.stores.voucher.unshift(m);
       });
       saveLocal(db);
+      renderServerKpi(sum);
       setBanner(
-        'موتور v4 · حساب ' + (sum.accountCount || accounts.length) +
+        'موتور v5 · حساب ' + (sum.accountCount || accounts.length) +
         ' · سند ' + (sum.voucherCount || vouchers.length) +
         ' · موقت ' + (sum.tempCount || 0) + ' · قطعی ' + (sum.postedCount || 0) +
-        (sum.importedEffects != null ? (' · اثر واردشده ' + sum.importedEffects) : ''),
+        ' · اثر ' + (sum.importedEffects || 0),
         'ok'
       );
       return true;
@@ -186,14 +219,13 @@
       if (payload) items.push(payload);
     });
     if (!items.length) {
-      setBanner('سند محلیِ قابل ارسال (با ردیف کامل و بدون sync) پیدا نشد', 'warn');
+      setBanner('سند محلی قابل ارسال نیست', 'warn');
       return Promise.resolve(null);
     }
-    setBanner('در حال ارسال ' + items.length + ' سند محلی…', 'info');
+    setBanner('ارسال ' + items.length + ' سند…', 'info');
     return api('/api/accounting/import-local', { method: 'POST', body: { items: items } })
       .then(function (r) {
-        setBanner('ارسال محلی: جدید ' + r.imported + ' · تکراری ' + r.skipped + ' · خطا ' + r.failed, 'ok');
-        // mark synced
+        setBanner('محلی→سرور: جدید ' + r.imported + ' · تکراری ' + r.skipped + ' · خطا ' + r.failed, 'ok');
         var db2 = loadLocal();
         (db2.stores.voucher || []).forEach(function (v) {
           if (items.some(function (it) { return it.id === v.id; })) v.engineSynced = true;
@@ -201,30 +233,21 @@
         saveLocal(db2);
         return mergeFromServer();
       })
-      .catch(function (e) {
-        setBanner('ارسال محلی ناموفق: ' + e.message, 'warn');
-      });
+      .catch(function (e) { setBanner('ارسال ناموفق: ' + e.message, 'warn'); });
   }
 
   function importEffectsToServer() {
     if (!token()) { alert('ابتدا وارد شوید'); return Promise.resolve(null); }
-    setBanner('در حال خواندن اثرات ماژول…', 'info');
-    // try API effects, then post to import-effects (server also reads file if empty)
+    setBanner('ورود اثرات…', 'info');
     return api('/api/effects?limit=500').catch(function () { return { items: [] }; })
       .then(function (fx) {
-        var items = (fx && fx.items) || [];
-        return api('/api/accounting/import-effects', {
-          method: 'POST',
-          body: { items: items }
-        });
+        return api('/api/accounting/import-effects', { method: 'POST', body: { items: (fx && fx.items) || [] } });
       })
       .then(function (r) {
-        setBanner('ورود اثر: جدید ' + r.imported + ' · تکراری ' + r.skipped + ' · خطا ' + r.failed, 'ok');
+        setBanner('اثر: جدید ' + r.imported + ' · تکراری ' + r.skipped + ' · خطا ' + r.failed, 'ok');
         return mergeFromServer();
       })
-      .catch(function (e) {
-        setBanner('ورود اثرات: ' + e.message, 'warn');
-      });
+      .catch(function (e) { setBanner('ورود اثر: ' + e.message, 'warn'); });
   }
 
   function ensureReportOptions() {
@@ -271,7 +294,6 @@
     if (!code) { box.innerHTML = '<p class="empty">کد حساب را وارد کنید</p>'; return Promise.resolve(true); }
     if (!token()) return Promise.resolve(false);
     var all = document.getElementById('slIncludeTemp') && document.getElementById('slIncludeTemp').checked;
-    box.innerHTML = '<p class="empty">معین از سرور…</p>';
     return api('/api/accounting/ledger?code=' + encodeURIComponent(code) + (all ? '&all=1' : '')).then(function (r) {
       if (title) title.textContent = 'معین ' + code + ' · مانده ' + faNum(r.balance) + ' · سرور';
       var entries = r.entries || [];
@@ -291,19 +313,16 @@
     var box = document.getElementById('jnlBox');
     if (!box || !token()) return Promise.resolve(false);
     var all = document.getElementById('jnlIncludeTemp') && document.getElementById('jnlIncludeTemp').checked;
-    box.innerHTML = '<p class="empty">روزنامه از سرور…</p>';
     return api('/api/accounting/journal' + (all ? '?all=1' : '')).then(function (r) {
       var rows = r.rows || [];
-      var html = '<p class="note">منبع سرور · ' + (all ? 'همه' : 'قطعی') + '</p>';
-      html += '<table><thead><tr><th>سند</th><th>تاریخ</th><th>کد</th><th>شرح</th><th>بدهکار</th><th>بستانکار</th><th>وضعیت</th></tr></thead><tbody>';
+      var html = '<p class="note">منبع سرور · ' + (all ? 'همه' : 'قطعی') + '</p><table><thead><tr><th>سند</th><th>تاریخ</th><th>کد</th><th>شرح</th><th>بدهکار</th><th>بستانکار</th><th>وضعیت</th></tr></thead><tbody>';
       rows.forEach(function (x) {
-        html += '<tr><td>' + x.number + '</td><td>' + (x.dateFa || '') + '</td><td>' + x.code +
-          '</td><td>' + (x.lineDesc || x.description || '') + '</td><td>' + faNum(x.debit) +
-          '</td><td>' + faNum(x.credit) + '</td><td>' + (x.statusFa || x.status) + '</td></tr>';
+        html += '<tr><td>' + x.number + '</td><td>' + (x.dateFa || '') + '</td><td>' + x.code + '</td><td>' +
+          (x.lineDesc || x.description || '') + '</td><td>' + faNum(x.debit) + '</td><td>' + faNum(x.credit) +
+          '</td><td>' + (x.statusFa || x.status) + '</td></tr>';
       });
-      html += '</tbody><tfoot><tr><td colspan="4">جمع</td><td>' + faNum(r.totalDebit) +
-        '</td><td>' + faNum(r.totalCredit) + '</td><td></td></tr></tfoot></table>';
-      box.innerHTML = rows.length ? html : '<p class="empty">ردیف روزنامه نیست</p>';
+      html += '</tbody></table>';
+      box.innerHTML = rows.length ? html : '<p class="empty">خالی</p>';
       return true;
     }).catch(function () { return false; });
   }
@@ -312,22 +331,20 @@
     var box = document.getElementById('glBox');
     if (!box || !token()) return Promise.resolve(false);
     var all = document.getElementById('glIncludeTemp') && document.getElementById('glIncludeTemp').checked;
-    box.innerHTML = '<p class="empty">دفتر کل از سرور…</p>';
     return api('/api/accounting/general-ledger' + (all ? '?all=1' : '')).then(function (r) {
       var sections = r.sections || [];
-      var html = '<p class="note">منبع سرور · حساب‌های دارای گردش: ' + sections.length + '</p>';
+      var html = '<p class="note">منبع سرور · ' + sections.length + ' حساب</p>';
       sections.forEach(function (sec) {
-        html += '<div style="margin:12px 0;padding:8px;border:1px solid #cbd5e1;border-radius:8px">';
-        html += '<b>' + sec.code + ' — ' + (sec.name || '') + '</b> · مانده ' + faNum(sec.balance);
-        html += '<table><thead><tr><th>سند</th><th>شرح</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th></tr></thead><tbody>';
+        html += '<div style="margin:12px 0;padding:8px;border:1px solid #cbd5e1;border-radius:8px"><b>' +
+          sec.code + ' — ' + (sec.name || '') + '</b> · ' + faNum(sec.balance) +
+          '<table><thead><tr><th>سند</th><th>شرح</th><th>بدهکار</th><th>بستانکار</th><th>مانده</th></tr></thead><tbody>';
         (sec.entries || []).forEach(function (e) {
-          html += '<tr><td>' + (e.number || '') + '</td><td>' + (e.description || '') +
-            '</td><td>' + faNum(e.debit) + '</td><td>' + faNum(e.credit) +
-            '</td><td>' + faNum(e.runningBalance) + '</td></tr>';
+          html += '<tr><td>' + (e.number || '') + '</td><td>' + (e.description || '') + '</td><td>' +
+            faNum(e.debit) + '</td><td>' + faNum(e.credit) + '</td><td>' + faNum(e.runningBalance) + '</td></tr>';
         });
         html += '</tbody></table></div>';
       });
-      box.innerHTML = sections.length ? html : '<p class="empty">گردش در دفتر کل نیست</p>';
+      box.innerHTML = sections.length ? html : '<p class="empty">خالی</p>';
       return true;
     }).catch(function () { return false; });
   }
@@ -342,9 +359,7 @@
         if (typeof localFn === 'function' || tries > 40) {
           clearInterval(t);
           window[name] = function () {
-            serverFn().then(function (ok) {
-              if (!ok && typeof localFn === 'function') localFn();
-            });
+            serverFn().then(function (ok) { if (!ok && typeof localFn === 'function') localFn(); });
           };
           var btn = document.getElementById(btnId);
           if (btn) btn.onclick = function () { window[name](); };
@@ -366,11 +381,10 @@
     bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:10px 0';
     bar.innerHTML =
       '<button type="button" class="btn btn-ok" id="btnEnginePost">قطعی‌سازی (سرور)</button>' +
-      '<button type="button" class="btn btn-g" id="btnEngineUnpost">برگشت موقت (سرور)</button>' +
-      '<button type="button" class="btn btn-p" id="btnEnginePushLocal">ارسال همه محلی‌ها</button>' +
+      '<button type="button" class="btn btn-g" id="btnEngineUnpost">برگشت موقت</button>' +
+      '<button type="button" class="btn btn-p" id="btnEnginePushLocal">ارسال محلی‌ها</button>' +
       '<span class="note" id="engineSelHint">یک ردیف را انتخاب کنید</span>';
     card.appendChild(bar);
-
     document.addEventListener('click', function (e) {
       var tr = e.target && e.target.closest ? e.target.closest('#p-list-voucher tr[data-id]') : null;
       if (tr) {
@@ -379,19 +393,16 @@
         if (hint) hint.textContent = 'انتخاب: ' + selectedVoucherId;
       }
     });
-
     document.getElementById('btnEnginePost').onclick = function () {
-      if (!selectedVoucherId) { alert('سند را انتخاب کنید'); return; }
+      if (!selectedVoucherId) return alert('سند را انتخاب کنید');
       api('/api/accounting/vouchers/' + selectedVoucherId + '/post', { method: 'POST', body: {} })
-        .then(function () { return mergeFromServer(); })
-        .then(function () { location.reload(); })
+        .then(function () { return mergeFromServer(); }).then(function () { location.reload(); })
         .catch(function (e) { alert(e.message); });
     };
     document.getElementById('btnEngineUnpost').onclick = function () {
-      if (!selectedVoucherId) { alert('سند را انتخاب کنید'); return; }
+      if (!selectedVoucherId) return alert('سند را انتخاب کنید');
       api('/api/accounting/vouchers/' + selectedVoucherId + '/unpost', { method: 'POST', body: {} })
-        .then(function () { return mergeFromServer(); })
-        .then(function () { location.reload(); })
+        .then(function () { return mergeFromServer(); }).then(function () { location.reload(); })
         .catch(function (e) { alert(e.message); });
     };
     document.getElementById('btnEnginePushLocal').onclick = function () { pushLocalToServer(); };
@@ -441,9 +452,7 @@
     }).then(function (r) {
       setBanner('سند سرور: ' + ((r.voucher && r.voucher.number) || ''), 'ok');
       return mergeFromServer();
-    }).catch(function (e) {
-      setBanner('ثبت سرور ناموفق: ' + e.message, 'warn');
-    });
+    }).catch(function (e) { setBanner('ثبت سرور ناموفق: ' + e.message, 'warn'); });
   }
 
   function hookSaveButtons() {
@@ -461,12 +470,20 @@
   }
 
   function boot() {
-    setBanner('اتصال موتور v4…', 'info');
+    setBanner('اتصال موتور v5…', 'info');
     hookSaveButtons();
     setTimeout(hookSaveButtons, 800);
     hookReports();
     setTimeout(installPostButtons, 500);
     mergeFromServer();
+    // refresh KPI when returning to dash
+    setInterval(function () {
+      if (!token()) return;
+      var dash = document.getElementById('p-dash');
+      if (dash && dash.classList.contains('on')) {
+        api('/api/accounting/summary').then(renderServerKpi).catch(function () {});
+      }
+    }, 15000);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
