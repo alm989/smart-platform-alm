@@ -1,6 +1,7 @@
-/** /api/accounting/* routes */
+/** /api/accounting/* routes v3 */
 'use strict';
 
+const path = require('path');
 const engine = require('./accounting-engine');
 
 async function handle(ctx) {
@@ -61,7 +62,45 @@ async function handle(ctx) {
     const db = loadDb();
     const r = engine.createVoucher(db, body, s.user);
     if (!r.ok) { send(res, 400, r); return true; }
-    saveDb(db, s.user); send(res, 200, r); return true;
+    if (!r.skipped) saveDb(db, s.user);
+    send(res, 200, r); return true;
+  }
+
+  // batch import local vouchers
+  if (pathname === '/api/accounting/import-local' && method === 'POST') {
+    if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
+    const body = await readBody(req);
+    const items = Array.isArray(body.items) ? body.items : (Array.isArray(body.vouchers) ? body.vouchers : []);
+    const db = loadDb();
+    const r = engine.importLocalBatch(db, items, s.user);
+    if (r.imported > 0) saveDb(db, s.user);
+    send(res, 200, r); return true;
+  }
+
+  // import effects from body or server effects file
+  if (pathname === '/api/accounting/import-effects' && method === 'POST') {
+    if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
+    const body = await readBody(req);
+    let effects = Array.isArray(body.items) ? body.items : (Array.isArray(body.effects) ? body.effects : []);
+    if (!effects.length) {
+      try {
+        const dataDir = path.dirname(modPath('accounting'));
+        const rootData = path.dirname(dataDir);
+        const candidates = [
+          path.join(rootData, 'effects.json'),
+          path.join(dataDir, 'effects.json')
+        ];
+        for (let i = 0; i < candidates.length; i++) {
+          const j = loadJson(candidates[i], null);
+          if (j && Array.isArray(j.items)) { effects = j.items; break; }
+          if (Array.isArray(j)) { effects = j; break; }
+        }
+      } catch (e) {}
+    }
+    const db = loadDb();
+    const r = engine.importEffects(db, effects, s.user);
+    if (r.imported > 0) saveDb(db, s.user);
+    send(res, 200, r); return true;
   }
 
   const vm = pathname.match(/^\/api\/accounting\/vouchers\/([A-Za-z0-9_-]+)\/(post|unpost|delete)$/);
@@ -80,19 +119,16 @@ async function handle(ctx) {
     send(res, 200, engine.trialBalance(loadDb(), { onlyPosted, includeZero: url.searchParams.get('zero') === '1' }));
     return true;
   }
-
   if (pathname === '/api/accounting/ledger' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
     const r = engine.ledger(loadDb(), url.searchParams.get('code') || '', { onlyPosted: url.searchParams.get('all') !== '1' });
     send(res, r.ok ? 200 : 400, r); return true;
   }
-
   if (pathname === '/api/accounting/journal' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
     send(res, 200, engine.journal(loadDb(), { onlyPosted: url.searchParams.get('all') !== '1' }));
     return true;
   }
-
   if (pathname === '/api/accounting/general-ledger' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
     send(res, 200, engine.generalLedger(loadDb(), {
@@ -101,9 +137,8 @@ async function handle(ctx) {
     }));
     return true;
   }
-
   if (pathname === '/api/accounting/health' && method === 'GET') {
-    send(res, 200, { ok: true, module: 'accounting', engine: 'v2' }); return true;
+    send(res, 200, { ok: true, module: 'accounting', engine: 'v3' }); return true;
   }
 
   send(res, 404, { ok: false, error: 'accounting api not found', path: pathname });

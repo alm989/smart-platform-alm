@@ -1,8 +1,8 @@
-/** Bridge v3: classic UI + engine (reports + post/unpost) */
+/** Bridge v4: classic UI + push local vouchers + import effects */
 (function () {
   'use strict';
-  if (window.__acctEngineBridgeV3) return;
-  window.__acctEngineBridgeV3 = true;
+  if (window.__acctEngineBridgeV4) return;
+  window.__acctEngineBridgeV4 = true;
 
   var KEY = 'smart_mod_accounting_v2';
   var TOKEN_KEYS = ['smart_suite_api_token', 'ss_token'];
@@ -48,8 +48,11 @@
   }
 
   function saveLocal(db) {
-    try { db.updatedAt = new Date().toISOString(); localStorage.setItem(KEY, JSON.stringify(db)); return true; }
-    catch (e) { return false; }
+    try {
+      db.updatedAt = new Date().toISOString();
+      localStorage.setItem(KEY, JSON.stringify(db));
+      return true;
+    } catch (e) { return false; }
   }
 
   function mapEngineVoucher(v) {
@@ -60,7 +63,7 @@
       'شرح': v.description || '', 'بدهکار': String(v.debit || 0), 'بستانکار': String(v.credit || 0),
       'کد حساب': (v.lines || []).map(function (l) { return l.code; }).join('، '),
       'ردیه‌ها': v.lines || [], 'ردیف‌ها': v.lines || [], source: v.source || 'accounting-engine',
-      status: v.status, engineSynced: true
+      status: v.status, engineSynced: true, localId: v.localId || null, effectId: v.effectId || null
     };
   }
 
@@ -68,6 +71,36 @@
     return {
       id: a.id || ('code_' + a.code), deleted: false, 'کد': a.code, 'نام': a.name,
       code: a.code, name: a.name, type: a.type, 'وضعیت': a.active === false ? 'غیرفعال' : 'فعال'
+    };
+  }
+
+  function localVoucherToPayload(v) {
+    if (!v || v.deleted) return null;
+    var lines = v.lines || v['ردیف‌ها'] || v['ردیه‌ها'] || [];
+    if (!Array.isArray(lines) || !lines.length) {
+      // try parse from کد حساب + amounts not possible; skip
+      return null;
+    }
+    var mapped = lines.map(function (l) {
+      return {
+        code: String(l.code || l['کد'] || ''),
+        desc: String(l.desc || l.name || l['شرح'] || ''),
+        debit: Number(l.debit || l['بدهکار'] || 0) || 0,
+        credit: Number(l.credit || l['بستانکار'] || 0) || 0
+      };
+    }).filter(function (l) { return l.code && (l.debit || l.credit); });
+    if (mapped.length < 2) return null;
+    return {
+      id: v.id,
+      localId: v.id,
+      number: v['شماره'] || v.number,
+      dateFa: v['تاریخ'] || v.dateFa,
+      description: v['شرح'] || v.description || '',
+      type: v['نوع'] || v.type || 'عمومی',
+      status: (v['وضعیت'] === 'قطعی' || v['وضعیت'] === 'دائم' || v.status === 'posted') ? 'posted' : 'temp',
+      post: (v['وضعیت'] === 'قطعی' || v['وضعیت'] === 'دائم' || v.status === 'posted'),
+      source: v.source || 'local-push',
+      lines: mapped
     };
   }
 
@@ -85,15 +118,21 @@
     el.style.border = '1px solid ' + (kind === 'ok' ? '#6ee7b7' : (kind === 'warn' ? '#fcd34d' : '#93c5fd'));
     el.style.color = '#0f172a';
     el.innerHTML = text +
-      ' <button type="button" id="acct-engine-sync" style="margin-right:8px;padding:4px 10px;cursor:pointer">همگام‌سازی</button>' +
-      ' <a href="/accounting-pro.html" style="margin-right:8px">نسخه موتور خالص</a>';
-    var b = document.getElementById('acct-engine-sync');
-    if (b) b.onclick = function () { mergeFromServer(); };
+      ' <button type="button" id="acct-engine-sync" style="margin-right:6px;padding:4px 10px;cursor:pointer">همگام از سرور</button>' +
+      ' <button type="button" id="acct-engine-push" style="margin-right:6px;padding:4px 10px;cursor:pointer">ارسال اسناد محلی</button>' +
+      ' <button type="button" id="acct-engine-effects" style="margin-right:6px;padding:4px 10px;cursor:pointer">ورود اثرات ماژول</button>' +
+      ' <a href="/accounting-pro.html" style="margin-right:8px">موتور خالص</a>';
+    var b1 = document.getElementById('acct-engine-sync');
+    var b2 = document.getElementById('acct-engine-push');
+    var b3 = document.getElementById('acct-engine-effects');
+    if (b1) b1.onclick = function () { mergeFromServer(); };
+    if (b2) b2.onclick = function () { pushLocalToServer(); };
+    if (b3) b3.onclick = function () { importEffectsToServer(); };
   }
 
   function mergeFromServer() {
     if (!token()) {
-      setBanner('موتور حسابداری: برای همگام‌سازی وارد شوید', 'warn');
+      setBanner('برای همگام‌سازی وارد شوید', 'warn');
       return Promise.resolve(false);
     }
     return Promise.all([
@@ -124,10 +163,10 @@
       });
       saveLocal(db);
       setBanner(
-        'موتور سرور · حساب ' + (sum.accountCount || accounts.length) +
+        'موتور v4 · حساب ' + (sum.accountCount || accounts.length) +
         ' · سند ' + (sum.voucherCount || vouchers.length) +
         ' · موقت ' + (sum.tempCount || 0) + ' · قطعی ' + (sum.postedCount || 0) +
-        ' · روزنامه/کل/معین/تراز از سرور',
+        (sum.importedEffects != null ? (' · اثر واردشده ' + sum.importedEffects) : ''),
         'ok'
       );
       return true;
@@ -135,6 +174,57 @@
       setBanner('موتور: ' + (e.message || e), 'warn');
       return false;
     });
+  }
+
+  function pushLocalToServer() {
+    if (!token()) { alert('ابتدا وارد شوید'); return Promise.resolve(null); }
+    var db = loadLocal();
+    var items = [];
+    (db.stores.voucher || []).forEach(function (v) {
+      if (v.engineSynced) return;
+      var payload = localVoucherToPayload(v);
+      if (payload) items.push(payload);
+    });
+    if (!items.length) {
+      setBanner('سند محلیِ قابل ارسال (با ردیف کامل و بدون sync) پیدا نشد', 'warn');
+      return Promise.resolve(null);
+    }
+    setBanner('در حال ارسال ' + items.length + ' سند محلی…', 'info');
+    return api('/api/accounting/import-local', { method: 'POST', body: { items: items } })
+      .then(function (r) {
+        setBanner('ارسال محلی: جدید ' + r.imported + ' · تکراری ' + r.skipped + ' · خطا ' + r.failed, 'ok');
+        // mark synced
+        var db2 = loadLocal();
+        (db2.stores.voucher || []).forEach(function (v) {
+          if (items.some(function (it) { return it.id === v.id; })) v.engineSynced = true;
+        });
+        saveLocal(db2);
+        return mergeFromServer();
+      })
+      .catch(function (e) {
+        setBanner('ارسال محلی ناموفق: ' + e.message, 'warn');
+      });
+  }
+
+  function importEffectsToServer() {
+    if (!token()) { alert('ابتدا وارد شوید'); return Promise.resolve(null); }
+    setBanner('در حال خواندن اثرات ماژول…', 'info');
+    // try API effects, then post to import-effects (server also reads file if empty)
+    return api('/api/effects?limit=500').catch(function () { return { items: [] }; })
+      .then(function (fx) {
+        var items = (fx && fx.items) || [];
+        return api('/api/accounting/import-effects', {
+          method: 'POST',
+          body: { items: items }
+        });
+      })
+      .then(function (r) {
+        setBanner('ورود اثر: جدید ' + r.imported + ' · تکراری ' + r.skipped + ' · خطا ' + r.failed, 'ok');
+        return mergeFromServer();
+      })
+      .catch(function (e) {
+        setBanner('ورود اثرات: ' + e.message, 'warn');
+      });
   }
 
   function ensureReportOptions() {
@@ -169,8 +259,7 @@
       });
       html += '</tbody><tfoot><tr><td colspan="2">جمع</td><td>' + faNum(r.totalDebit) + '</td><td>' +
         faNum(r.totalCredit) + '</td><td></td></tr></tfoot></table>';
-      box.innerHTML = html || '<p class="empty">خالی</p>';
-      return true;
+      box.innerHTML = html; return true;
     }).catch(function () { return false; });
   }
 
@@ -276,9 +365,10 @@
     var bar = document.createElement('div');
     bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin:10px 0';
     bar.innerHTML =
-      '<button type="button" class="btn btn-ok" id="btnEnginePost">قطعی‌سازی سند انتخاب‌شده (سرور)</button>' +
-      '<button type="button" class="btn btn-g" id="btnEngineUnpost">برگشت به موقت (سرور)</button>' +
-      '<span class="note" id="engineSelHint">یک ردیف از فهرست را انتخاب کنید</span>';
+      '<button type="button" class="btn btn-ok" id="btnEnginePost">قطعی‌سازی (سرور)</button>' +
+      '<button type="button" class="btn btn-g" id="btnEngineUnpost">برگشت موقت (سرور)</button>' +
+      '<button type="button" class="btn btn-p" id="btnEnginePushLocal">ارسال همه محلی‌ها</button>' +
+      '<span class="note" id="engineSelHint">یک ردیف را انتخاب کنید</span>';
     card.appendChild(bar);
 
     document.addEventListener('click', function (e) {
@@ -291,24 +381,20 @@
     });
 
     document.getElementById('btnEnginePost').onclick = function () {
-      if (!selectedVoucherId) { alert('ابتدا یک سند را از فهرست انتخاب کنید'); return; }
-      if (!token()) { alert('ابتدا وارد سیستم شوید'); return; }
+      if (!selectedVoucherId) { alert('سند را انتخاب کنید'); return; }
       api('/api/accounting/vouchers/' + selectedVoucherId + '/post', { method: 'POST', body: {} })
-        .then(function (r) {
-          setBanner('سند قطعی شد: ' + ((r.voucher && r.voucher.number) || selectedVoucherId), 'ok');
-          return mergeFromServer();
-        })
+        .then(function () { return mergeFromServer(); })
         .then(function () { location.reload(); })
         .catch(function (e) { alert(e.message); });
     };
     document.getElementById('btnEngineUnpost').onclick = function () {
-      if (!selectedVoucherId) { alert('ابتدا یک سند را انتخاب کنید'); return; }
-      if (!token()) { alert('ابتدا وارد سیستم شوید'); return; }
+      if (!selectedVoucherId) { alert('سند را انتخاب کنید'); return; }
       api('/api/accounting/vouchers/' + selectedVoucherId + '/unpost', { method: 'POST', body: {} })
         .then(function () { return mergeFromServer(); })
         .then(function () { location.reload(); })
         .catch(function (e) { alert(e.message); });
     };
+    document.getElementById('btnEnginePushLocal').onclick = function () { pushLocalToServer(); };
   }
 
   function collectLinesFromUi() {
@@ -344,21 +430,20 @@
     if (!lines.length) return Promise.resolve(null);
     var statusEl = document.getElementById('vStatus');
     var status = statusEl ? statusEl.value : 'موقت';
-    var body = {
-      description: (document.getElementById('vDesc') && document.getElementById('vDesc').value) || '',
-      lines: lines,
-      post: status === 'قطعی' || status === 'دائم',
-      source: 'accounting-html-bridge'
-    };
-    return api('/api/accounting/vouchers', { method: 'POST', body: body })
-      .then(function (r) {
-        setBanner('سند سرور: ' + ((r.voucher && r.voucher.number) || ''), 'ok');
-        return mergeFromServer();
-      })
-      .catch(function (e) {
-        setBanner('ثبت سرور ناموفق: ' + e.message, 'warn');
-        return null;
-      });
+    return api('/api/accounting/vouchers', {
+      method: 'POST',
+      body: {
+        description: (document.getElementById('vDesc') && document.getElementById('vDesc').value) || '',
+        lines: lines,
+        post: status === 'قطعی' || status === 'دائم',
+        source: 'accounting-html-bridge'
+      }
+    }).then(function (r) {
+      setBanner('سند سرور: ' + ((r.voucher && r.voucher.number) || ''), 'ok');
+      return mergeFromServer();
+    }).catch(function (e) {
+      setBanner('ثبت سرور ناموفق: ' + e.message, 'warn');
+    });
   }
 
   function hookSaveButtons() {
@@ -376,7 +461,7 @@
   }
 
   function boot() {
-    setBanner('اتصال موتور v3…', 'info');
+    setBanner('اتصال موتور v4…', 'info');
     hookSaveButtons();
     setTimeout(hookSaveButtons, 800);
     hookReports();
