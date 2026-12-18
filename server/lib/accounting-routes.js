@@ -1,8 +1,9 @@
-/** /api/accounting/* routes v3 */
+/** /api/accounting/* routes v4 — + P&L + period close */
 'use strict';
 
 const path = require('path');
 const engine = require('./accounting-engine');
+const pnl = require('./accounting-pnl');
 
 async function handle(ctx) {
   const {
@@ -66,7 +67,6 @@ async function handle(ctx) {
     send(res, 200, r); return true;
   }
 
-  // batch import local vouchers
   if (pathname === '/api/accounting/import-local' && method === 'POST') {
     if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
     const body = await readBody(req);
@@ -77,7 +77,6 @@ async function handle(ctx) {
     send(res, 200, r); return true;
   }
 
-  // import effects from body or server effects file
   if (pathname === '/api/accounting/import-effects' && method === 'POST') {
     if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
     const body = await readBody(req);
@@ -116,7 +115,7 @@ async function handle(ctx) {
   if (pathname === '/api/accounting/trial-balance' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
     const onlyPosted = url.searchParams.get('all') !== '1';
-    send(res, 200, engine.trialBalance(loadDb(), { onlyPosted, includeZero: url.searchParams.get('zero') === '1' }));
+    send(res, 200, engine.trialBalance(loadDb(), { onlyPosted: onlyPosted, includeZero: url.searchParams.get('zero') === '1' }));
     return true;
   }
   if (pathname === '/api/accounting/ledger' && method === 'GET') {
@@ -137,8 +136,42 @@ async function handle(ctx) {
     }));
     return true;
   }
+
+  // —— P&L ——
+  if (pathname === '/api/accounting/profit-loss' && method === 'GET') {
+    if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
+    const onlyPosted = url.searchParams.get('all') !== '1';
+    send(res, 200, pnl.profitLoss(loadDb(), { onlyPosted: onlyPosted })); return true;
+  }
+
+  // —— بستن دوره ——
+  if (pathname === '/api/accounting/close-period' && method === 'POST') {
+    if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
+    const role = String(s.role || '');
+    if (role !== 'admin' && role !== 'ceo' && role !== 'manager') {
+      send(res, 403, { ok: false, error: 'فقط مدیر مجاز به بستن دوره است' }); return true;
+    }
+    const body = await readBody(req);
+    if (!body || body.confirm !== true) {
+      send(res, 400, { ok: false, error: 'برای بستن دوره confirm:true لازم است' }); return true;
+    }
+    const db = loadDb();
+    const r = pnl.closePeriod(db, s.user, { description: body.description });
+    if (!r.ok) { send(res, 400, r); return true; }
+    if (!r.skipped) saveDb(db, s.user);
+    try {
+      appendAudit({
+        action: 'period_close',
+        user: s.user,
+        voucherId: r.voucher && r.voucher.id,
+        netProfit: r.profitLoss && r.profitLoss.netProfit
+      });
+    } catch (e) {}
+    send(res, 200, r); return true;
+  }
+
   if (pathname === '/api/accounting/health' && method === 'GET') {
-    send(res, 200, { ok: true, module: 'accounting', engine: 'v3' }); return true;
+    send(res, 200, { ok: true, module: 'accounting', engine: 'v4-pnl' }); return true;
   }
 
   send(res, 404, { ok: false, error: 'accounting api not found', path: pathname });
