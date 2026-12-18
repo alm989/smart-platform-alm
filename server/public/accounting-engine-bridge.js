@@ -1,8 +1,8 @@
-/** Bridge v5: auto KPI + local push + effects + reports */
+/** Bridge v6: KPI + local push + effects + reports + thousand separators */
 (function () {
   'use strict';
-  if (window.__acctEngineBridgeV5) return;
-  window.__acctEngineBridgeV5 = true;
+  if (window.__acctEngineBridgeV6) return;
+  window.__acctEngineBridgeV6 = true;
 
   var KEY = 'smart_mod_accounting_v2';
   var TOKEN_KEYS = ['smart_suite_api_token', 'ss_token'];
@@ -35,7 +35,10 @@
   }
 
   function faNum(n) {
-    try { return (Number(n) || 0).toLocaleString('fa-IR'); } catch (e) { return String(n || 0); }
+    var x = Math.round(Number(String(n).replace(/,/g, '')) || 0);
+    try { return x.toLocaleString('en-US'); } catch (e) {
+      return String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
   }
 
   function loadLocal() {
@@ -83,8 +86,8 @@
       return {
         code: String(l.code || l['کد'] || ''),
         desc: String(l.desc || l.name || l['شرح'] || ''),
-        debit: Number(l.debit || l['بدهکار'] || 0) || 0,
-        credit: Number(l.credit || l['بستانکار'] || 0) || 0
+        debit: Number(String(l.debit || l['بدهکار'] || 0).replace(/,/g, '')) || 0,
+        credit: Number(String(l.credit || l['بستانکار'] || 0).replace(/,/g, '')) || 0
       };
     }).filter(function (l) { return l.code && (l.debit || l.credit); });
     if (mapped.length < 2) return null;
@@ -130,8 +133,14 @@
     }
     var meta = document.getElementById('dashMeta');
     if (meta && s) {
-      meta.textContent = (meta.textContent || '').split(' · موتور:')[0] +
-        ' · موتور: سند ' + (s.voucherCount || 0) + ' | قطعی ' + (s.postedCount || 0) +
+      var base = (meta.textContent || '').split(' · موتور:')[0];
+      // ensure amounts in base also grouped if present
+      base = base.replace(/(بدهکار|بستانکار)\s*:\s*[\d,]+/g, function (m) {
+        return m.replace(/[\d,]+/, function (num) { return faNum(num); });
+      });
+      meta.textContent = base +
+        ' · موتور: سند ' + faNum(s.voucherCount || 0) +
+        ' | قطعی ' + faNum(s.postedCount || 0) +
         ' | تراز ' + (s.trialBalanced ? 'OK' : 'NO');
     }
   }
@@ -196,10 +205,10 @@
       saveLocal(db);
       renderServerKpi(sum);
       setBanner(
-        'موتور v5 · حساب ' + (sum.accountCount || accounts.length) +
-        ' · سند ' + (sum.voucherCount || vouchers.length) +
-        ' · موقت ' + (sum.tempCount || 0) + ' · قطعی ' + (sum.postedCount || 0) +
-        ' · اثر ' + (sum.importedEffects || 0),
+        'موتور v6 · حساب ' + faNum(sum.accountCount || accounts.length) +
+        ' · سند ' + faNum(sum.voucherCount || vouchers.length) +
+        ' · موقت ' + faNum(sum.tempCount || 0) + ' · قطعی ' + faNum(sum.postedCount || 0) +
+        ' · اثر ' + faNum(sum.importedEffects || 0),
         'ok'
       );
       return true;
@@ -470,13 +479,12 @@
   }
 
   function boot() {
-    setBanner('اتصال موتور v5…', 'info');
+    setBanner('اتصال موتور v6…', 'info');
     hookSaveButtons();
     setTimeout(hookSaveButtons, 800);
     hookReports();
     setTimeout(installPostButtons, 500);
     mergeFromServer();
-    // refresh KPI when returning to dash
     setInterval(function () {
       if (!token()) return;
       var dash = document.getElementById('p-dash');
