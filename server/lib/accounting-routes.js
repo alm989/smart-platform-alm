@@ -1,10 +1,11 @@
-/** /api/accounting/* routes v5 — P&L + BS + CSV export */
+/** /api/accounting/* routes v6 — P&L + BS + CSV + period lock */
 'use strict';
 
 const path = require('path');
 const engine = require('./accounting-engine');
 const pnl = require('./accounting-pnl');
 const bs = require('./accounting-balance-sheet');
+const locks = require('./accounting-period-lock');
 
 async function handle(ctx) {
   const {
@@ -23,7 +24,9 @@ async function handle(ctx) {
   const fp = modPath('accounting');
   function loadDb() {
     let db = engine.normalizeDb(loadJson(fp, null));
-    return engine.ensureChart(db);
+    db = engine.ensureChart(db);
+    locks.ensureMeta(db);
+    return db;
   }
   function saveDb(db, user) {
     engine.touch(db, user);
@@ -46,7 +49,9 @@ async function handle(ctx) {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
     const db = loadDb();
     if (!loadJson(fp, null)) saveDb(db, s.user);
-    send(res, 200, engine.summary(db)); return true;
+    const sum = engine.summary(db);
+    sum.periodLocks = locks.listLocks(db).length;
+    send(res, 200, sum); return true;
   }
 
   if (pathname === '/api/accounting/accounts' && method === 'GET') {
@@ -72,6 +77,15 @@ async function handle(ctx) {
     if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
     const body = await readBody(req);
     const db = loadDb();
+    const dateIso = body.at || body.date || new Date().toISOString();
+    const willPost = body.post === true || body.status === 'posted' || body['وضعیت'] === 'قطعی' || body['وضعیت'] === 'دائم';
+    if (willPost) {
+      const g = locks.guardDate(db, dateIso, 'ثبت قطعی سند');
+      if (!g.ok) { send(res, 400, g); return true; }
+    } else {
+      const g = locks.guardDate(db, dateIso, 'ثبت سند');
+      if (!g.ok) { send(res, 400, g); return true; }
+    }
     const r = engine.createVoucher(db, body, s.user);
     if (!r.ok) { send(res, 400, r); return true; }
     if (!r.skipped) saveDb(db, s.user);
@@ -83,7 +97,18 @@ async function handle(ctx) {
     const body = await readBody(req);
     const items = Array.isArray(body.items) ? body.items : (Array.isArray(body.vouchers) ? body.vouchers : []);
     const db = loadDb();
-    const r = engine.importLocalBatch(db, items, s.user);
+    // filter locked
+    const filtered = [];
+    const blocked = [];
+    items.forEach(function (it) {
+      const d = (it && (it.at || it.date)) || new Date().toISOString();
+      const g = locks.guardDate(db, d, 'واردات سند');
+      if (!g.ok) blocked.push({ id: it && it.id, error: g.error });
+      else filtered.push(it);
+    });
+    const r = engine.importLocalBatch(db, filtered, s.user);
+    r.blocked = blocked.length;
+    r.blockedItems = blocked;
     if (r.imported > 0) saveDb(db, s.user);
     send(res, 200, r); return true;
   }
@@ -113,8 +138,15 @@ async function handle(ctx) {
   const vm = pathname.match(/^\/api\/accounting\/vouchers\/([A-Za-z0-9_-]+)\/(post|unpost|delete)$/);
   if (vm && method === 'POST') {
     if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
-    const status = vm[2] === 'post' ? 'posted' : (vm[2] === 'unpost' ? 'temp' : 'deleted');
     const db = loadDb();
+    if (vm[2] === 'post') {
+      const list = engine.listVouchers(db);
+      const found = list.find(function (v) { return v.id === vm[1]; });
+      const dateIso = (found && (found.date || found.at)) || new Date().toISOString();
+      const g = locks.guardDate(db, dateIso, 'قطعی‌سازی');
+      if (!g.ok) { send(res, 400, g); return true; }
+    }
+    const status = vm[2] === 'post' ? 'posted' : (vm[2] === 'unpost' ? 'temp' : 'deleted');
     const r = engine.setVoucherStatus(db, vm[1], status, s.user);
     if (!r.ok) { send(res, 400, r); return true; }
     saveDb(db, s.user); send(res, 200, r); return true;
@@ -194,8 +226,42 @@ async function handle(ctx) {
     send(res, 200, r); return true;
   }
 
+  // —— period locks ——
+  if (pathname === '/api/accounting/period-locks' && method === 'GET') {
+    if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
+    send(res, 200, { ok: true, items: locks.listLocks(loadDb()) }); return true;
+  }
+  if (pathname === '/api/accounting/period-locks' && method === 'POST') {
+    if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
+    const role = String(s.role || '');
+    if (role !== 'admin' && role !== 'ceo' && role !== 'manager') {
+      send(res, 403, { ok: false, error: 'فقط مدیر می‌تواند دوره را قفل کند' }); return true;
+    }
+    const body = await readBody(req);
+    const db = loadDb();
+    const r = locks.addLock(db, body, s.user);
+    if (!r.ok) { send(res, 400, r); return true; }
+    saveDb(db, s.user);
+    try { appendAudit({ action: 'period_lock_add', user: s.user, lockId: r.lock.id }); } catch (e) {}
+    send(res, 200, r); return true;
+  }
+  const lm = pathname.match(/^\/api\/accounting\/period-locks\/([A-Za-z0-9_-]+)$/);
+  if (lm && method === 'DELETE') {
+    if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
+    const role = String(s.role || '');
+    if (role !== 'admin' && role !== 'ceo' && role !== 'manager') {
+      send(res, 403, { ok: false, error: 'فقط مدیر می‌تواند قفل را بردارد' }); return true;
+    }
+    const db = loadDb();
+    const r = locks.removeLock(db, lm[1], s.user);
+    if (!r.ok) { send(res, 400, r); return true; }
+    saveDb(db, s.user);
+    try { appendAudit({ action: 'period_lock_remove', user: s.user, lockId: lm[1] }); } catch (e) {}
+    send(res, 200, r); return true;
+  }
+
   if (pathname === '/api/accounting/health' && method === 'GET') {
-    send(res, 200, { ok: true, module: 'accounting', engine: 'v5-bs-csv' }); return true;
+    send(res, 200, { ok: true, module: 'accounting', engine: 'v6-period-lock' }); return true;
   }
 
   send(res, 404, { ok: false, error: 'accounting api not found', path: pathname });
