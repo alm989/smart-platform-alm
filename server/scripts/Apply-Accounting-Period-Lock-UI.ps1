@@ -1,23 +1,33 @@
+# Force-inject period lock UI script (and ensure file exists after pull)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 if (-not (Test-Path (Join-Path $root 'server\public\accounting.html'))) { $root = 'D:\smart-platform-alm' }
+
+$js = Join-Path $root 'server\public\accounting-period-lock-ui.js'
+if (-not (Test-Path $js)) {
+  Write-Host "ERROR: $js missing. Run: git pull origin main"
+  exit 1
+}
+
 $files = @(
   (Join-Path $root 'server\public\accounting.html'),
   (Join-Path $root 'accounting.html')
 ) | Where-Object { Test-Path $_ }
+
 $tag = '<script src="accounting-period-lock-ui.js"></script>'
 $utf8 = New-Object System.Text.UTF8Encoding $false
+
 foreach ($f in $files) {
   $txt = [System.IO.File]::ReadAllText($f, [System.Text.Encoding]::UTF8)
-  if ($txt -match 'accounting-period-lock-ui\.js') { Write-Host "already: $f"; continue }
-  if ($txt -match 'accounting-bs-export-ui\.js"></script>') {
-    $txt = $txt -replace '(accounting-bs-export-ui\.js"></script>)', ("`$1`r`n" + $tag)
-  } elseif ($txt -match 'accounting-pnl-ui\.js"></script>') {
-    $txt = $txt -replace '(accounting-pnl-ui\.js"></script>)', ("`$1`r`n" + $tag)
+  # remove old tag to re-append at end of body for reliable load
+  $txt = $txt -replace '\s*<script src="accounting-period-lock-ui\.js"></script>\s*', "`r`n"
+  if ($txt -match '</body>') {
+    $txt = $txt -replace '</body>', ($tag + "`r`n</body>")
   } else {
-    Write-Host "WARN: $f"; continue
+    $txt = $txt + "`r`n" + $tag
   }
   [System.IO.File]::WriteAllText($f, $txt, $utf8)
-  Write-Host "patched: $f"
+  Write-Host "injected at end: $f"
 }
-Write-Host 'Restart server + Ctrl+F5'
+Write-Host ''
+Write-Host 'Ctrl+F5 — look for purple button «قفل دوره» in top nav or on engine banner / dashboard.'
