@@ -1,13 +1,43 @@
-/** /api/accounting/* routes v8 — + cash flow */
+/** /api/accounting/* routes v8.1 — safe optional requires */
 'use strict';
 
 const path = require('path');
 const engine = require('./accounting-engine');
-const pnl = require('./accounting-pnl');
-const bs = require('./accounting-balance-sheet');
-const locks = require('./accounting-period-lock');
-const opening = require('./accounting-opening');
-const cashflow = require('./accounting-cashflow');
+
+function safeRequire(name) {
+  try {
+    return require(name);
+  } catch (e) {
+    console.error('[accounting-routes] optional module missing:', name, e && e.message);
+    return null;
+  }
+}
+
+const pnl = safeRequire('./accounting-pnl') || {
+  profitLoss: function () { return { ok: false, error: 'ماژول pnl نصب نیست' }; },
+  closePeriod: function () { return { ok: false, error: 'ماژول pnl نصب نیست' }; }
+};
+const bs = safeRequire('./accounting-balance-sheet') || {
+  balanceSheet: function () { return { ok: false, error: 'ماژول balance-sheet نصب نیست' }; },
+  exportTrialCsv: function () { return ''; },
+  exportPlCsv: function () { return ''; },
+  exportBsCsv: function () { return ''; }
+};
+const locks = safeRequire('./accounting-period-lock') || {
+  ensureMeta: function (db) { return db; },
+  listLocks: function () { return []; },
+  addLock: function () { return { ok: false, error: 'ماژول قفل نصب نیست' }; },
+  removeLock: function () { return { ok: false, error: 'ماژول قفل نصب نیست' }; },
+  guardDate: function () { return { ok: true }; }
+};
+const opening = safeRequire('./accounting-opening') || {
+  suggestFromBalanceSheet: function () { return { ok: false, error: 'ماژول افتتاحیه نصب نیست' }; },
+  createOpeningVoucher: function () { return { ok: false, error: 'ماژول افتتاحیه نصب نیست' }; }
+};
+const cashflow = safeRequire('./accounting-cashflow') || {
+  cashFlow: function () { return { ok: false, error: 'ماژول جریان نقد نصب نیست — git pull' }; },
+  exportCashFlowCsv: function () { return '\uFEFF'; }
+};
 
 async function handle(ctx) {
   const {
@@ -37,7 +67,7 @@ async function handle(ctx) {
   }
 
   function sendCsv(filename, csv) {
-    const body = Buffer.from(csv, 'utf8');
+    const body = Buffer.from(csv || '', 'utf8');
     res.writeHead(200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': 'attachment; filename="' + filename + '"',
@@ -299,7 +329,7 @@ async function handle(ctx) {
   }
 
   if (pathname === '/api/accounting/health' && method === 'GET') {
-    send(res, 200, { ok: true, module: 'accounting', engine: 'v8-cashflow' }); return true;
+    send(res, 200, { ok: true, module: 'accounting', engine: 'v8.1-safe-require' }); return true;
   }
 
   send(res, 404, { ok: false, error: 'accounting api not found', path: pathname });
