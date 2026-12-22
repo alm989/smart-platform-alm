@@ -1,8 +1,14 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (-not (Test-Path (Join-Path $root 'server\public\accounting.html'))) { $root = 'D:\smart-platform-alm' }
+if (-not (Test-Path (Join-Path $root 'server\public\accounting.html'))) {
+  $root = 'D:\smart-platform-alm'
+}
 $js = Join-Path $root 'server\public\accounting-cashflow-ui.js'
-if (-not (Test-Path $js)) { Write-Host "ERROR: $js missing — git pull first"; exit 1 }
+if (-not (Test-Path $js)) {
+  Write-Host "ERROR: missing $js"
+  Write-Host 'Run: git pull origin main'
+  exit 1
+}
 $files = @(
   (Join-Path $root 'server\public\accounting.html'),
   (Join-Path $root 'accounting.html')
@@ -20,4 +26,5 @@ foreach ($f in $files) {
   [System.IO.File]::WriteAllText($f, $txt, $utf8)
   Write-Host "injected: $f"
 }
-Write-Host 'Restart server + Ctrl+F5 — button «جریان نقد» (blue)'
+Write-Host 'Done. Restart not required for UI. Press Ctrl+F5 on accounting.html'
+Write-Host 'Look for blue button: cash flow / jaryan naghd'
