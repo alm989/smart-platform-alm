@@ -1,8 +1,8 @@
-/** گزارش دوره‌ای + چاپ پایدار از داده (نه کپی DOM) */
+/** گزارش دوره: تراز، سودوزیان، ترازنامه، روزنامه، دفتر کل + چاپ پایدار + نام شرکت */
 (function () {
   'use strict';
-  if (window.__acctReportsUiV4) return;
-  window.__acctReportsUiV4 = true;
+  if (window.__acctReportsUiV5) return;
+  window.__acctReportsUiV5 = true;
 
   var TOKEN_KEYS = ['smart_suite_api_token', 'ss_token', 'suite_token', 'auth_token', 'jwt', 'token'];
   var lastReport = null;
@@ -70,8 +70,12 @@
     if (panel) {
       panel.classList.add('on');
       try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
-      if (optKind === 'trial-balance' || optKind === 'profit-loss' || optKind === 'balance-sheet') loadReport(optKind);
-      else if (optKind === 'reconcile') loadReconcile();
+      if (optKind) {
+        if (optKind === 'reconcile') loadReconcile();
+        else if (optKind === 'journal') loadReport('journal');
+        else if (optKind === 'general-ledger') loadReport('general-ledger');
+        else loadReport(optKind);
+      }
     }
   }
   window.__openUnifiedReports = showPanel;
@@ -86,19 +90,23 @@
       '<div class="card has-exit" style="padding:14px">' +
       '<button type="button" class="btn-form-exit" id="btnRepExit">خروج</button>' +
       '<h2>گزارش‌های دوره‌ای</h2>' +
-      '<p class="note">تراز آزمایشی · سود و زیان · ترازنامه · تطبیق بانک</p>' +
+      '<p class="note" id="repCompanyNote">تراز · سودوزیان · ترازنامه · روزنامه · دفتر کل</p>' +
       '<div class="filter-box" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px">' +
       '<div><label>از</label><input type="date" id="repFrom"></div>' +
       '<div><label>تا</label><input type="date" id="repTo"></div>' +
       '<label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="repAll"> اسناد موقت</label>' +
+      '<div><label>کد حساب (اختیاری)</label><input type="text" id="repCode" placeholder="مثلاً 1101" style="width:90px"></div>' +
       '<button type="button" class="btn btn-p" id="btnRepTb">تراز آزمایشی</button>' +
       '<button type="button" class="btn btn-p" id="btnRepPl">سود و زیان</button>' +
       '<button type="button" class="btn btn-p" id="btnRepBs">ترازنامه</button>' +
+      '<button type="button" class="btn btn-p" id="btnRepJn">دفتر روزنامه</button>' +
+      '<button type="button" class="btn btn-p" id="btnRepGl">دفتر کل</button>' +
+      '<button type="button" class="btn btn-p" id="btnRepLd">معین حساب</button>' +
       '<button type="button" class="btn btn-ok" id="btnRepRec">تطبیق بانک</button>' +
       '<button type="button" class="btn" id="btnRepPrint" style="background:#1d4ed8;color:#fff">چاپ / PDF</button>' +
       '<button type="button" class="btn" id="btnRepCsv" style="background:#0f766e;color:#fff">CSV</button>' +
       '</div>' +
-      '<div id="repBox" style="color:#e2e8f0;min-height:120px"><p class="empty">یک گزارش را انتخاب کنید</p></div>' +
+      '<div id="repBox" style="color:#e2e8f0;min-height:120px"><p class="empty">گزارش را انتخاب کنید</p></div>' +
       '</div>';
     main.appendChild(panel);
     document.getElementById('btnRepExit').onclick = function () {
@@ -109,6 +117,9 @@
     document.getElementById('btnRepTb').onclick = function () { loadReport('trial-balance'); };
     document.getElementById('btnRepPl').onclick = function () { loadReport('profit-loss'); };
     document.getElementById('btnRepBs').onclick = function () { loadReport('balance-sheet'); };
+    document.getElementById('btnRepJn').onclick = function () { loadReport('journal'); };
+    document.getElementById('btnRepGl').onclick = function () { loadReport('general-ledger'); };
+    document.getElementById('btnRepLd').onclick = function () { loadReport('ledger'); };
     document.getElementById('btnRepRec').onclick = loadReconcile;
     document.getElementById('btnRepPrint').onclick = printReport;
     document.getElementById('btnRepCsv').onclick = exportCsv;
@@ -152,85 +163,94 @@
       var h = document.querySelector('header b, .brand b');
       if (h && h.textContent) companyMeta.name = h.textContent.trim().slice(0, 80);
     } catch (e) {}
+    try {
+      var ls = localStorage.getItem('smart_company_name') || localStorage.getItem('companyName');
+      if (ls) companyMeta.name = ls;
+    } catch (e2) {}
+    if (!token()) return;
+    api('/api/me').then(function (me) {
+      if (me && me.name) companyMeta.subtitle = 'کاربر: ' + me.name;
+      if (me && me.company) companyMeta.name = me.company;
+      if (me && me.org) companyMeta.name = me.org;
+      updateCompanyNote();
+    }).catch(function () {});
+    api('/api/accounting/summary').then(function (s) {
+      if (s && (s.companyName || s.company || (s.meta && s.meta.companyName))) {
+        companyMeta.name = s.companyName || s.company || s.meta.companyName;
+      }
+      updateCompanyNote();
+    }).catch(function () {});
+  }
+
+  function updateCompanyNote() {
+    var el = document.getElementById('repCompanyNote');
+    if (el) el.textContent = companyMeta.name + ' — گزارش‌های مالی دوره‌ای';
   }
 
   function loadReport(kind) {
     var box = document.getElementById('repBox');
     if (!token()) { box.innerHTML = '<p class="empty">وارد شوید</p>'; return; }
     box.innerHTML = '<p class="empty">در حال بارگذاری…</p>';
-    api('/api/accounting/' + kind + dateQs()).then(function (r) {
+    var path = '/api/accounting/' + kind + dateQs();
+    if (kind === 'ledger') {
+      var code = ((document.getElementById('repCode') || {}).value || '').trim();
+      if (!code) {
+        box.innerHTML = '<p class="empty">برای معین حساب، کد حساب را وارد کنید (مثلاً 1101)</p>';
+        return;
+      }
+      path = '/api/accounting/ledger?code=' + encodeURIComponent(code) + dateQs().replace(/^\?/, '&');
+      if (path.indexOf('?') < 0) path = path.replace('&', '?');
+    }
+    api(path).then(function (r) {
       lastReport = { kind: kind, data: r };
-      if (kind === 'trial-balance') renderTb(box, r);
-      else if (kind === 'profit-loss') renderPl(box, r);
-      else if (kind === 'balance-sheet') renderBs(box, r);
+      if (kind === 'trial-balance') box.innerHTML = buildTbHtml(r);
+      else if (kind === 'profit-loss') box.innerHTML = buildPlHtml(r);
+      else if (kind === 'balance-sheet') box.innerHTML = buildBsHtml(r);
+      else if (kind === 'journal') box.innerHTML = buildJournalHtml(r);
+      else if (kind === 'general-ledger') box.innerHTML = buildGlHtml(r);
+      else if (kind === 'ledger') box.innerHTML = buildLedgerHtml(r);
     }).catch(function (e) {
       lastReport = null;
       box.innerHTML = '<p class="empty">خطا: ' + esc(e.message || e) + '</p>';
     });
   }
 
-  function renderTb(box, r) {
-    box.innerHTML = buildTbHtml(r);
-  }
-  function renderPl(box, r) {
-    box.innerHTML = buildPlHtml(r);
-  }
-  function renderBs(box, r) {
-    box.innerHTML = buildBsHtml(r);
-  }
+  function td(s) { return '<td style="border:1px solid #cbd5e1;padding:6px">' + s + '</td>'; }
+  function th(s) { return '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">' + s + '</th>'; }
 
   function buildTbHtml(r) {
     r = r || {};
-    var rows = r.rows || r.items || r.accounts || [];
+    var rows = r.rows || [];
     var html = '<h3 style="color:#0f172a">تراز آزمایشی</h3>';
     html += '<p style="color:#334155">بازه: ' + esc(r.from || '—') + ' تا ' + esc(r.to || '—') +
-      ' | متوازن: ' + (r.balanced ? 'بله' : 'خیر') + ' | ردیف: ' + rows.length + '</p>';
+      ' | متوازن: ' + (r.balanced ? 'بله' : 'خیر') + '</p>';
     html += '<table style="width:100%;border-collapse:collapse"><thead><tr>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">کد</th>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">نام</th>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">بدهکار</th>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">بستانکار</th>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">مانده</th></tr></thead><tbody>';
-    if (!rows.length) {
-      html += '<tr><td colspan="5" style="border:1px solid #94a3b8;padding:8px;text-align:center">ردیفی نیست</td></tr>';
-    }
+      th('کد') + th('نام') + th('بدهکار') + th('بستانکار') + th('مانده') + '</tr></thead><tbody>';
     rows.forEach(function (row) {
-      html += '<tr><td style="border:1px solid #cbd5e1;padding:6px">' + esc(row.code) +
-        '</td><td style="border:1px solid #cbd5e1;padding:6px">' + esc(row.name || '') +
-        '</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(row.debit) +
-        '</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(row.credit) +
-        '</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(row.balance) + '</td></tr>';
+      html += '<tr>' + td(esc(row.code)) + td(esc(row.name || '')) + td(faNum(row.debit)) +
+        td(faNum(row.credit)) + td(faNum(row.balance)) + '</tr>';
     });
-    html += '</tbody><tfoot><tr><td colspan="2" style="border:1px solid #94a3b8;padding:6px;font-weight:700">جمع</td>' +
-      '<td style="border:1px solid #94a3b8;padding:6px;font-weight:700">' + faNum(r.totalDebit) + '</td>' +
-      '<td style="border:1px solid #94a3b8;padding:6px;font-weight:700">' + faNum(r.totalCredit) + '</td>' +
-      '<td style="border:1px solid #94a3b8;padding:6px"></td></tr></tfoot></table>';
+    if (!rows.length) html += '<tr>' + td('—') + td('ردیفی نیست') + td('0') + td('0') + td('0') + '</tr>';
+    html += '</tbody><tfoot><tr>' + td('') + td('<b>جمع</b>') + td('<b>' + faNum(r.totalDebit) + '</b>') +
+      td('<b>' + faNum(r.totalCredit) + '</b>') + td('') + '</tr></tfoot></table>';
     return html;
   }
 
   function buildPlHtml(r) {
     r = r || {};
     var html = '<h3 style="color:#0f172a">سود و زیان</h3>';
-    html += '<p style="color:#334155">بازه: ' + esc(r.from || '—') + ' تا ' + esc(r.to || '—') + '</p>';
-    html += '<p>درآمد: <b>' + faNum(r.totalIncome) + '</b> | هزینه: <b>' + faNum(r.totalExpense) +
-      '</b> | نتیجه: <b>' + faNum(r.netProfit) + '</b></p>';
+    html += '<p>بازه: ' + esc(r.from || '—') + ' تا ' + esc(r.to || '—') +
+      ' | درآمد ' + faNum(r.totalIncome) + ' | هزینه ' + faNum(r.totalExpense) +
+      ' | نتیجه ' + faNum(r.netProfit) + '</p>';
     html += '<h4>درآمدها</h4><table style="width:100%;border-collapse:collapse"><thead><tr>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">کد</th>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">نام</th>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">مبلغ</th></tr></thead><tbody>';
+      th('کد') + th('نام') + th('مبلغ') + '</tr></thead><tbody>';
     (r.income || []).forEach(function (row) {
-      html += '<tr><td style="border:1px solid #cbd5e1;padding:6px">' + esc(row.code) +
-        '</td><td style="border:1px solid #cbd5e1;padding:6px">' + esc(row.name) +
-        '</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(row.amount) + '</td></tr>';
+      html += '<tr>' + td(esc(row.code)) + td(esc(row.name)) + td(faNum(row.amount)) + '</tr>';
     });
     html += '</tbody></table><h4>هزینه‌ها</h4><table style="width:100%;border-collapse:collapse"><thead><tr>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">کد</th>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">نام</th>' +
-      '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">مبلغ</th></tr></thead><tbody>';
+      th('کد') + th('نام') + th('مبلغ') + '</tr></thead><tbody>';
     (r.expense || []).forEach(function (row) {
-      html += '<tr><td style="border:1px solid #cbd5e1;padding:6px">' + esc(row.code) +
-        '</td><td style="border:1px solid #cbd5e1;padding:6px">' + esc(row.name) +
-        '</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(row.amount) + '</td></tr>';
+      html += '<tr>' + td(esc(row.code)) + td(esc(row.name)) + td(faNum(row.amount)) + '</tr>';
     });
     html += '</tbody></table>';
     return html;
@@ -241,14 +261,10 @@
     function sec(title, list, total) {
       var h = '<h4>' + esc(title) + ' — ' + faNum(total) + '</h4>';
       h += '<table style="width:100%;border-collapse:collapse"><thead><tr>' +
-        '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">کد</th>' +
-        '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">نام</th>' +
-        '<th style="border:1px solid #94a3b8;padding:6px;background:#e2e8f0">مانده</th></tr></thead><tbody>';
+        th('کد') + th('نام') + th('مانده') + '</tr></thead><tbody>';
       (list || []).forEach(function (row) {
-        h += '<tr><td style="border:1px solid #cbd5e1;padding:6px">' + esc(row.code) +
-          '</td><td style="border:1px solid #cbd5e1;padding:6px">' + esc(row.name || '') +
-          '</td><td style="border:1px solid #cbd5e1;padding:6px">' +
-          faNum(row.balance != null ? row.balance : row.amount) + '</td></tr>';
+        h += '<tr>' + td(esc(row.code)) + td(esc(row.name || '')) +
+          td(faNum(row.balance != null ? row.balance : row.amount)) + '</tr>';
       });
       h += '</tbody></table>';
       return h;
@@ -259,20 +275,78 @@
       sec('حقوق صاحبان سهام', r.equity, r.totalEquity);
   }
 
+  function buildJournalHtml(r) {
+    r = r || {};
+    var rows = r.rows || [];
+    var html = '<h3 style="color:#0f172a">دفتر روزنامه</h3>';
+    html += '<p>بازه: ' + esc(r.from || '—') + ' تا ' + esc(r.to || '—') +
+      ' | ردیف: ' + rows.length + ' | جمع بدهکار ' + faNum(r.totalDebit) +
+      ' | جمع بستانکار ' + faNum(r.totalCredit) + '</p>';
+    html += '<table style="width:100%;border-collapse:collapse"><thead><tr>' +
+      th('شماره') + th('تاریخ') + th('شرح') + th('کد') + th('بدهکار') + th('بستانکار') + '</tr></thead><tbody>';
+    rows.forEach(function (row) {
+      html += '<tr>' + td(esc(row.number)) + td(esc(row.dateFa || '')) +
+        td(esc(row.description || row.lineDesc || '')) + td(esc(row.code)) +
+        td(faNum(row.debit)) + td(faNum(row.credit)) + '</tr>';
+    });
+    if (!rows.length) html += '<tr><td colspan="6" style="border:1px solid #cbd5e1;padding:8px;text-align:center">موردی نیست</td></tr>';
+    html += '</tbody></table>';
+    return html;
+  }
+
+  function buildGlHtml(r) {
+    r = r || {};
+    var sections = r.sections || [];
+    var html = '<h3 style="color:#0f172a">دفتر کل</h3>';
+    html += '<p>بازه: ' + esc(r.from || '—') + ' تا ' + esc(r.to || '—') +
+      ' | تعداد حساب: ' + (r.accountCount || sections.length) + '</p>';
+    sections.forEach(function (sec) {
+      html += '<h4 style="margin-top:14px">' + esc(sec.code) + ' — ' + esc(sec.name) +
+        ' (مانده: ' + faNum(sec.balance) + ')</h4>';
+      html += '<table style="width:100%;border-collapse:collapse"><thead><tr>' +
+        th('شماره') + th('تاریخ') + th('شرح') + th('بدهکار') + th('بستانکار') + th('مانده‌جاری') + '</tr></thead><tbody>';
+      (sec.entries || []).forEach(function (e) {
+        html += '<tr>' + td(esc(e.number)) + td(esc(e.dateFa || '')) +
+          td(esc(e.description || e.lineDesc || '')) + td(faNum(e.debit)) +
+          td(faNum(e.credit)) + td(faNum(e.runningBalance)) + '</tr>';
+      });
+      if (!(sec.entries || []).length) {
+        html += '<tr><td colspan="6" style="border:1px solid #cbd5e1;padding:6px">بدون گردش</td></tr>';
+      }
+      html += '</tbody></table>';
+    });
+    if (!sections.length) html += '<p>حسابی با گردش یافت نشد.</p>';
+    return html;
+  }
+
+  function buildLedgerHtml(r) {
+    r = r || {};
+    var html = '<h3 style="color:#0f172a">دفتر معین حساب ' + esc(r.code) + '</h3>';
+    html += '<p>بازه: ' + esc(r.from || '—') + ' تا ' + esc(r.to || '—') +
+      ' | مانده: ' + faNum(r.balance) + '</p>';
+    html += '<table style="width:100%;border-collapse:collapse"><thead><tr>' +
+      th('شماره') + th('تاریخ') + th('شرح') + th('بدهکار') + th('بستانکار') + th('مانده‌جاری') + '</tr></thead><tbody>';
+    (r.entries || []).forEach(function (e) {
+      html += '<tr>' + td(esc(e.number)) + td(esc(e.dateFa || '')) +
+        td(esc(e.description || e.lineDesc || '')) + td(faNum(e.debit)) +
+        td(faNum(e.credit)) + td(faNum(e.runningBalance)) + '</tr>';
+    });
+    if (!(r.entries || []).length) html += '<tr><td colspan="6" style="border:1px solid #cbd5e1;padding:8px">گردشی نیست</td></tr>';
+    html += '</tbody></table>';
+    return html;
+  }
+
   function buildReconcileHtml(r) {
     r = r || {};
-    var L = r.ledger || {};
-    var M = r.modules || {};
-    var D = r.diffs || {};
+    var L = r.ledger || {}, M = r.modules || {}, D = r.diffs || {};
     return '<h3 style="color:#0f172a">تطبیق بانک / صندوق</h3>' +
       '<table style="width:100%;border-collapse:collapse">' +
-      '<tr><td style="border:1px solid #cbd5e1;padding:6px">بانک دفتر</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(L.bank1102) + '</td></tr>' +
-      '<tr><td style="border:1px solid #cbd5e1;padding:6px">بانک ماژول</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(M.bank) + '</td></tr>' +
-      '<tr><td style="border:1px solid #cbd5e1;padding:6px">اختلاف بانک</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(D.bank) + '</td></tr>' +
-      '<tr><td style="border:1px solid #cbd5e1;padding:6px">صندوق دفتر</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(L.cash1101) + '</td></tr>' +
-      '<tr><td style="border:1px solid #cbd5e1;padding:6px">صندوق ماژول</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(M.cashbox) + '</td></tr>' +
-      '<tr><td style="border:1px solid #cbd5e1;padding:6px">اختلاف صندوق</td><td style="border:1px solid #cbd5e1;padding:6px">' + faNum(D.cash) + '</td></tr>' +
-      '</table>';
+      '<tr>' + td('بانک دفتر') + td(faNum(L.bank1102)) + '</tr>' +
+      '<tr>' + td('بانک ماژول') + td(faNum(M.bank)) + '</tr>' +
+      '<tr>' + td('اختلاف بانک') + td(faNum(D.bank)) + '</tr>' +
+      '<tr>' + td('صندوق دفتر') + td(faNum(L.cash1101)) + '</tr>' +
+      '<tr>' + td('صندوق ماژول') + td(faNum(M.cashbox)) + '</tr>' +
+      '<tr>' + td('اختلاف صندوق') + td(faNum(D.cash)) + '</tr></table>';
   }
 
   function loadReconcile() {
@@ -286,20 +360,17 @@
         (r.suggestions || []).forEach(function (s) {
           html += '<div style="margin:12px 0;padding:10px;border:1px solid #64748b">' +
             esc(s.message) + ' — ' + faNum(s.amount) +
-            ' <button type="button" class="btn btn-p" data-kind="' + esc(s.kind) + '">ثبت تعدیل</button></div>';
+            ' <button type="button" data-kind="' + esc(s.kind) + '">ثبت تعدیل</button></div>';
         });
-      } else {
-        html += '<p>همه‌چیز هم‌خوان است.</p>';
-      }
+      } else html += '<p>همه‌چیز هم‌خوان است.</p>';
       box.innerHTML = html;
       box.querySelectorAll('button[data-kind]').forEach(function (btn) {
         btn.onclick = function () {
-          var kind = btn.getAttribute('data-kind');
           if (!confirm('ثبت سند تعدیل؟')) return;
           api('/api/accounting/bank-reconcile/apply', {
-            method: 'POST', body: { kind: kind, confirm: true, post: true }
+            method: 'POST', body: { kind: btn.getAttribute('data-kind'), confirm: true, post: true }
           }).then(function (res) {
-            alert('ثبت شد: ' + ((res.voucher && res.voucher.number) || ''));
+            alert('ثبت شد');
             loadReconcile();
           }).catch(function (e) { alert(e.message || e); });
         };
@@ -312,79 +383,81 @@
 
   function printReport() {
     if (!lastReport || !lastReport.data) {
-      alert('ابتدا تراز آزمایشی (یا گزارش دیگر) را بارگذاری کنید');
+      alert('ابتدا یک گزارش بارگذاری کنید');
       return;
     }
-    var kind = lastReport.kind;
-    var r = lastReport.data;
-    var bodyHtml = '';
+    var kind = lastReport.kind, r = lastReport.data, bodyHtml = '';
     if (kind === 'trial-balance') bodyHtml = buildTbHtml(r);
     else if (kind === 'profit-loss') bodyHtml = buildPlHtml(r);
     else if (kind === 'balance-sheet') bodyHtml = buildBsHtml(r);
+    else if (kind === 'journal') bodyHtml = buildJournalHtml(r);
+    else if (kind === 'general-ledger') bodyHtml = buildGlHtml(r);
+    else if (kind === 'ledger') bodyHtml = buildLedgerHtml(r);
     else if (kind === 'reconcile') bodyHtml = buildReconcileHtml(r);
-    else {
-      alert('این نوع گزارش برای چاپ پشتیبانی نمی‌شود');
-      return;
-    }
+    else { alert('چاپ برای این نوع نیست'); return; }
 
     var titleMap = {
-      'trial-balance': 'تراز آزمایشی',
-      'profit-loss': 'سود و زیان',
-      'balance-sheet': 'ترازنامه',
-      'reconcile': 'تطبیق بانک و صندوق'
+      'trial-balance': 'تراز آزمایشی', 'profit-loss': 'سود و زیان', 'balance-sheet': 'ترازنامه',
+      'journal': 'دفتر روزنامه', 'general-ledger': 'دفتر کل', 'ledger': 'دفتر معین',
+      'reconcile': 'تطبیق بانک'
     };
     var titleFa = titleMap[kind] || 'گزارش';
     var from = (document.getElementById('repFrom') || {}).value || (r.from || '—');
     var to = (document.getElementById('repTo') || {}).value || (r.to || '—');
     var printedAt = new Date().toLocaleString('fa-IR');
 
-    var html =
-      '<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8">' +
-      '<title>' + esc(titleFa) + '</title>' +
-      '<style>' +
+    var html = '<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>' +
+      esc(titleFa) + '</title><style>' +
       'html,body{background:#fff!important;color:#111!important;font-family:Tahoma,Arial,sans-serif;padding:20px;margin:0}' +
-      'table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border:1px solid #94a3b8;padding:6px 8px;text-align:right;color:#111}' +
-      'th{background:#e2e8f0}h3,h4{color:#0f172a;margin:12px 0 6px}' +
+      'table{width:100%;border-collapse:collapse}th,td{border:1px solid #94a3b8;padding:6px;text-align:right;color:#111}' +
+      'th{background:#e2e8f0}h3,h4{color:#0f172a}' +
       '.head{border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:14px;display:flex;justify-content:space-between}' +
       '.foot{margin-top:24px;border-top:1px dashed #94a3b8;padding-top:8px;font-size:11px;color:#475569}' +
-      '@media print{body{padding:8px}}' +
       '</style></head><body>' +
-      '<div class="head"><div><strong style="font-size:18px">' + esc(companyMeta.name) + '</strong><div>' +
-      esc(titleFa) + '</div></div><div style="text-align:left;font-size:12px">بازه: ' +
-      esc(from) + ' تا ' + esc(to) + '<br>چاپ: ' + esc(printedAt) + '</div></div>' +
+      '<div class="head"><div><strong style="font-size:18px">' + esc(companyMeta.name) +
+      '</strong><div>' + esc(titleFa) + '</div><div style="font-size:12px;color:#475569">' +
+      esc(companyMeta.subtitle || '') + '</div></div>' +
+      '<div style="text-align:left;font-size:12px">بازه: ' + esc(from) + ' تا ' + esc(to) +
+      '<br>چاپ: ' + esc(printedAt) + '</div></div>' +
       bodyHtml +
       '<div class="foot">سامانه یکپارچه هوشمند مالی و اداری</div>' +
       '<script>window.onload=function(){setTimeout(function(){window.focus();window.print();},400);};<\/script>' +
       '</body></html>';
 
     var w = window.open('', '_blank');
-    if (!w) {
-      alert('پنجره چاپ مسدود است — پاپ‌آپ را برای 127.0.0.1 مجاز کنید');
-      return;
-    }
+    if (!w) { alert('پاپ‌آپ مسدود است'); return; }
     w.document.open();
     w.document.write(html);
     w.document.close();
   }
 
   function exportCsv() {
-    if (!lastReport || !lastReport.data) {
-      alert('ابتدا یک گزارش بارگذاری کنید');
-      return;
-    }
-    var kind = lastReport.kind;
-    var r = lastReport.data;
-    var rows = [];
+    if (!lastReport || !lastReport.data) { alert('ابتدا گزارش را بارگذاری کنید'); return; }
+    var kind = lastReport.kind, r = lastReport.data, rows = [];
     if (kind === 'trial-balance') {
       rows.push(['code', 'name', 'debit', 'credit', 'balance']);
-      (r.rows || r.items || []).forEach(function (x) {
-        rows.push([x.code, x.name || '', x.debit, x.credit, x.balance]);
+      (r.rows || []).forEach(function (x) { rows.push([x.code, x.name || '', x.debit, x.credit, x.balance]); });
+    } else if (kind === 'journal') {
+      rows.push(['number', 'date', 'description', 'code', 'debit', 'credit']);
+      (r.rows || []).forEach(function (x) {
+        rows.push([x.number, x.dateFa || '', x.description || '', x.code, x.debit, x.credit]);
+      });
+    } else if (kind === 'general-ledger') {
+      rows.push(['account', 'name', 'number', 'date', 'description', 'debit', 'credit', 'running']);
+      (r.sections || []).forEach(function (sec) {
+        (sec.entries || []).forEach(function (e) {
+          rows.push([sec.code, sec.name, e.number, e.dateFa || '', e.description || '', e.debit, e.credit, e.runningBalance]);
+        });
+      });
+    } else if (kind === 'ledger') {
+      rows.push(['number', 'date', 'description', 'debit', 'credit', 'running']);
+      (r.entries || []).forEach(function (e) {
+        rows.push([e.number, e.dateFa || '', e.description || '', e.debit, e.credit, e.runningBalance]);
       });
     } else if (kind === 'profit-loss') {
       rows.push(['section', 'code', 'name', 'amount']);
       (r.income || []).forEach(function (x) { rows.push(['income', x.code, x.name, x.amount]); });
       (r.expense || []).forEach(function (x) { rows.push(['expense', x.code, x.name, x.amount]); });
-      rows.push(['summary', '', 'net', r.netProfit]);
     } else if (kind === 'balance-sheet') {
       rows.push(['section', 'code', 'name', 'balance']);
       function add(sec, list) {
@@ -395,23 +468,14 @@
       add('asset', r.assets || r.asset);
       add('liability', r.liabilities || r.liability);
       add('equity', r.equity);
-    } else if (kind === 'reconcile') {
-      rows.push(['item', 'value']);
-      rows.push(['bank_ledger', r.ledger.bank1102]);
-      rows.push(['bank_module', r.modules.bank]);
-      rows.push(['bank_diff', r.diffs.bank]);
     } else {
-      alert('CSV آماده نیست');
-      return;
+      alert('CSV برای این نوع نیست'); return;
     }
     var csv = rows.map(function (line) {
-      return line.map(function (c) {
-        return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"';
-      }).join(',');
+      return line.map(function (c) { return '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"'; }).join(',');
     }).join('\n');
-    var blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
     a.download = 'accounting-' + kind + '.csv';
     a.click();
   }
