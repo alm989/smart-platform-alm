@@ -1,4 +1,4 @@
-/** /api/accounting/* routes v10 — date range + dashboard + bank reconcile */
+/** /api/accounting/* routes v11 — company name + reports */
 'use strict';
 
 const path = require('path');
@@ -39,6 +39,20 @@ const cashflow = safeRequire('./accounting-cashflow') || {
 };
 const dash = safeRequire('./accounting-dashboard');
 const recon = safeRequire('./accounting-bank-reconcile');
+const company = safeRequire('./accounting-company') || {
+  getCompany: function (db) {
+    const m = (db && db.payload && db.payload.meta) || {};
+    return { ok: true, companyName: m.companyName || '', subtitle: m.subtitle || '', fiscalYear: m.fiscalYear || '' };
+  },
+  setCompany: function (db, body) {
+    if (!db.payload) db.payload = {};
+    if (!db.payload.meta) db.payload.meta = {};
+    const name = String((body && (body.companyName || body.company || body.name)) || '').trim();
+    if (!name) return { ok: false, error: 'نام شرکت خالی است' };
+    db.payload.meta.companyName = name;
+    return { ok: true, companyName: name };
+  }
+};
 
 function dateOpts(url) {
   return {
@@ -93,7 +107,26 @@ async function handle(ctx) {
     const sum = engine.summary(db);
     sum.periodLocks = locks.listLocks(db).length;
     sum.lastOpening = (db.payload.meta && db.payload.meta.lastOpening) || null;
+    const c = company.getCompany(db);
+    sum.companyName = c.companyName || '';
+    sum.meta = db.payload.meta || {};
     send(res, 200, sum); return true;
+  }
+
+  if (pathname === '/api/accounting/company' && method === 'GET') {
+    if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
+    send(res, 200, company.getCompany(loadDb())); return true;
+  }
+
+  if (pathname === '/api/accounting/company' && method === 'POST') {
+    if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
+    const body = await readBody(req);
+    const db = loadDb();
+    const r = company.setCompany(db, body, s.user);
+    if (!r.ok) { send(res, 400, r); return true; }
+    saveDb(db, s.user);
+    try { appendAudit({ action: 'company_name_set', user: s.user, companyName: r.companyName }); } catch (e) {}
+    send(res, 200, r); return true;
   }
 
   if (pathname === '/api/accounting/dashboard' && method === 'GET') {
@@ -358,7 +391,7 @@ async function handle(ctx) {
   }
 
   if (pathname === '/api/accounting/health' && method === 'GET') {
-    send(res, 200, { ok: true, module: 'accounting', engine: 'v10-reports-reconcile' }); return true;
+    send(res, 200, { ok: true, module: 'accounting', engine: 'v11-company' }); return true;
   }
 
   send(res, 404, { ok: false, error: 'accounting api not found', path: pathname });
