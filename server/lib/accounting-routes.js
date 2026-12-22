@@ -1,13 +1,12 @@
-/** /api/accounting/* routes v8.1 — safe optional requires */
+/** /api/accounting/* routes v9 — date range + dashboard */
 'use strict';
 
 const path = require('path');
 const engine = require('./accounting-engine');
 
 function safeRequire(name) {
-  try {
-    return require(name);
-  } catch (e) {
+  try { return require(name); }
+  catch (e) {
     console.error('[accounting-routes] optional module missing:', name, e && e.message);
     return null;
   }
@@ -35,9 +34,19 @@ const opening = safeRequire('./accounting-opening') || {
   createOpeningVoucher: function () { return { ok: false, error: 'ماژول افتتاحیه نصب نیست' }; }
 };
 const cashflow = safeRequire('./accounting-cashflow') || {
-  cashFlow: function () { return { ok: false, error: 'ماژول جریان نقد نصب نیست — git pull' }; },
+  cashFlow: function () { return { ok: false, error: 'ماژول جریان نقد نصب نیست' }; },
   exportCashFlowCsv: function () { return '\uFEFF'; }
 };
+const dash = safeRequire('./accounting-dashboard');
+
+function dateOpts(url) {
+  return {
+    onlyPosted: url.searchParams.get('all') !== '1',
+    includeZero: url.searchParams.get('zero') === '1',
+    from: url.searchParams.get('from') || undefined,
+    to: url.searchParams.get('to') || undefined
+  };
+}
 
 async function handle(ctx) {
   const {
@@ -65,7 +74,6 @@ async function handle(ctx) {
     saveJson(fp, db);
     try { appendAudit({ action: 'accounting_save', user: user || s.user, version: db.version }); } catch (e) {}
   }
-
   function sendCsv(filename, csv) {
     const body = Buffer.from(csv || '', 'utf8');
     res.writeHead(200, {
@@ -87,6 +95,16 @@ async function handle(ctx) {
     send(res, 200, sum); return true;
   }
 
+  if (pathname === '/api/accounting/dashboard' && method === 'GET') {
+    if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
+    if (!dash) { send(res, 500, { ok: false, error: 'ماژول dashboard نصب نیست — git pull' }); return true; }
+    const dataDir = path.dirname(modPath('accounting'));
+    send(res, 200, dash.buildDashboard(loadDb(), dataDir, {
+      from: url.searchParams.get('from') || undefined,
+      to: url.searchParams.get('to') || undefined
+    })); return true;
+  }
+
   if (pathname === '/api/accounting/accounts' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
     send(res, 200, { ok: true, items: engine.listAccounts(loadDb()) }); return true;
@@ -103,8 +121,12 @@ async function handle(ctx) {
   if (pathname === '/api/accounting/vouchers' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
     const status = url.searchParams.get('status') || '';
-    const items = engine.listVouchers(loadDb(), status ? { status: status } : {});
-    send(res, 200, { ok: true, items: items, total: items.length }); return true;
+    const opts = Object.assign({ status: status || undefined }, dateOpts(url));
+    const items = engine.listVouchersFiltered
+      ? engine.listVouchersFiltered(loadDb(), opts)
+      : engine.listVouchers(loadDb(), opts);
+    send(res, 200, { ok: true, items: items, total: items.length, from: opts.from || null, to: opts.to || null });
+    return true;
   }
   if (pathname === '/api/accounting/vouchers' && method === 'POST') {
     if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
@@ -181,65 +203,52 @@ async function handle(ctx) {
 
   if (pathname === '/api/accounting/trial-balance' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    send(res, 200, engine.trialBalance(loadDb(), {
-      onlyPosted: url.searchParams.get('all') !== '1',
-      includeZero: url.searchParams.get('zero') === '1'
-    })); return true;
+    send(res, 200, engine.trialBalance(loadDb(), dateOpts(url))); return true;
   }
   if (pathname === '/api/accounting/ledger' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    const r = engine.ledger(loadDb(), url.searchParams.get('code') || '', { onlyPosted: url.searchParams.get('all') !== '1' });
+    const r = engine.ledger(loadDb(), url.searchParams.get('code') || '', dateOpts(url));
     send(res, r.ok ? 200 : 400, r); return true;
   }
   if (pathname === '/api/accounting/journal' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    send(res, 200, engine.journal(loadDb(), { onlyPosted: url.searchParams.get('all') !== '1' })); return true;
+    send(res, 200, engine.journal(loadDb(), dateOpts(url))); return true;
   }
   if (pathname === '/api/accounting/general-ledger' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    send(res, 200, engine.generalLedger(loadDb(), {
-      onlyPosted: url.searchParams.get('all') !== '1',
-      includeZero: url.searchParams.get('zero') === '1'
-    })); return true;
+    send(res, 200, engine.generalLedger(loadDb(), dateOpts(url))); return true;
   }
 
   if (pathname === '/api/accounting/profit-loss' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    send(res, 200, pnl.profitLoss(loadDb(), { onlyPosted: url.searchParams.get('all') !== '1' })); return true;
+    send(res, 200, pnl.profitLoss(loadDb(), dateOpts(url))); return true;
   }
 
   if (pathname === '/api/accounting/balance-sheet' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    send(res, 200, bs.balanceSheet(loadDb(), { onlyPosted: url.searchParams.get('all') !== '1' })); return true;
+    send(res, 200, bs.balanceSheet(loadDb(), dateOpts(url))); return true;
   }
 
   if (pathname === '/api/accounting/cash-flow' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    send(res, 200, cashflow.cashFlow(loadDb(), {
-      onlyPosted: url.searchParams.get('all') !== '1'
-    })); return true;
+    send(res, 200, cashflow.cashFlow(loadDb(), dateOpts(url))); return true;
   }
 
   if (pathname === '/api/accounting/export/trial-balance.csv' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    sendCsv('trial-balance.csv', bs.exportTrialCsv(loadDb(), { onlyPosted: url.searchParams.get('all') !== '1' }));
-    return true;
+    sendCsv('trial-balance.csv', bs.exportTrialCsv(loadDb(), dateOpts(url))); return true;
   }
   if (pathname === '/api/accounting/export/profit-loss.csv' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    sendCsv('profit-loss.csv', bs.exportPlCsv(loadDb(), { onlyPosted: url.searchParams.get('all') !== '1' }));
-    return true;
+    sendCsv('profit-loss.csv', bs.exportPlCsv(loadDb(), dateOpts(url))); return true;
   }
   if (pathname === '/api/accounting/export/balance-sheet.csv' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    sendCsv('balance-sheet.csv', bs.exportBsCsv(loadDb(), { onlyPosted: url.searchParams.get('all') !== '1' }));
-    return true;
+    sendCsv('balance-sheet.csv', bs.exportBsCsv(loadDb(), dateOpts(url))); return true;
   }
   if (pathname === '/api/accounting/export/cash-flow.csv' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    sendCsv('cash-flow.csv', cashflow.exportCashFlowCsv(loadDb(), {
-      onlyPosted: url.searchParams.get('all') !== '1'
-    })); return true;
+    sendCsv('cash-flow.csv', cashflow.exportCashFlowCsv(loadDb(), dateOpts(url))); return true;
   }
 
   if (pathname === '/api/accounting/close-period' && method === 'POST') {
@@ -268,9 +277,7 @@ async function handle(ctx) {
 
   if (pathname === '/api/accounting/opening/suggest' && method === 'GET') {
     if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
-    send(res, 200, opening.suggestFromBalanceSheet(loadDb(), {
-      onlyPosted: url.searchParams.get('all') !== '1'
-    })); return true;
+    send(res, 200, opening.suggestFromBalanceSheet(loadDb(), { onlyPosted: url.searchParams.get('all') !== '1' })); return true;
   }
   if (pathname === '/api/accounting/opening' && method === 'POST') {
     if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
@@ -329,7 +336,7 @@ async function handle(ctx) {
   }
 
   if (pathname === '/api/accounting/health' && method === 'GET') {
-    send(res, 200, { ok: true, module: 'accounting', engine: 'v8.1-safe-require' }); return true;
+    send(res, 200, { ok: true, module: 'accounting', engine: 'v9-date-dashboard' }); return true;
   }
 
   send(res, 404, { ok: false, error: 'accounting api not found', path: pathname });
