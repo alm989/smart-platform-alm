@@ -1,4 +1,4 @@
-/** /api/accounting/* routes v9 — date range + dashboard */
+/** /api/accounting/* routes v10 — date range + dashboard + bank reconcile */
 'use strict';
 
 const path = require('path');
@@ -38,6 +38,7 @@ const cashflow = safeRequire('./accounting-cashflow') || {
   exportCashFlowCsv: function () { return '\uFEFF'; }
 };
 const dash = safeRequire('./accounting-dashboard');
+const recon = safeRequire('./accounting-bank-reconcile');
 
 function dateOpts(url) {
   return {
@@ -103,6 +104,27 @@ async function handle(ctx) {
       from: url.searchParams.get('from') || undefined,
       to: url.searchParams.get('to') || undefined
     })); return true;
+  }
+
+  if (pathname === '/api/accounting/bank-reconcile/suggest' && method === 'GET') {
+    if (!can(s, 'read') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی خواندن نیست' }); return true; }
+    if (!recon) { send(res, 500, { ok: false, error: 'ماژول bank-reconcile نصب نیست' }); return true; }
+    const dataDir = path.dirname(modPath('accounting'));
+    send(res, 200, recon.suggest(loadDb(), dataDir)); return true;
+  }
+
+  if (pathname === '/api/accounting/bank-reconcile/apply' && method === 'POST') {
+    if (!can(s, 'write') && !can(s, '*')) { send(res, 403, { ok: false, error: 'دسترسی نوشتن نیست' }); return true; }
+    if (!recon) { send(res, 500, { ok: false, error: 'ماژول bank-reconcile نصب نیست' }); return true; }
+    const body = await readBody(req);
+    const db = loadDb();
+    const dataDir = path.dirname(modPath('accounting'));
+    body.dataDir = dataDir;
+    const r = recon.applySuggestion(db, body, s.user);
+    if (!r.ok) { send(res, 400, r); return true; }
+    if (!r.skipped) saveDb(db, s.user);
+    try { appendAudit({ action: 'bank_reconcile', user: s.user, kind: body.kind, voucherId: r.voucher && r.voucher.id }); } catch (e) {}
+    send(res, 200, r); return true;
   }
 
   if (pathname === '/api/accounting/accounts' && method === 'GET') {
@@ -336,7 +358,7 @@ async function handle(ctx) {
   }
 
   if (pathname === '/api/accounting/health' && method === 'GET') {
-    send(res, 200, { ok: true, module: 'accounting', engine: 'v9-date-dashboard' }); return true;
+    send(res, 200, { ok: true, module: 'accounting', engine: 'v10-reports-reconcile' }); return true;
   }
 
   send(res, 404, { ok: false, error: 'accounting api not found', path: pathname });
