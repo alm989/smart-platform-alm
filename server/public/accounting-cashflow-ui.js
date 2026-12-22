@@ -1,8 +1,8 @@
-/** جریان وجوه نقد + چاپ گزارش */
+/** جریان وجوه نقد + چاپ + فیلتر تاریخ */
 (function () {
   'use strict';
-  if (window.__acctCashflowUi) return;
-  window.__acctCashflowUi = true;
+  if (window.__acctCashflowUiV2) return;
+  window.__acctCashflowUiV2 = true;
 
   var TOKEN_KEYS = ['smart_suite_api_token', 'ss_token'];
 
@@ -32,16 +32,27 @@
     });
   }
 
-  function downloadCsv(path, filename) {
+  function queryString() {
+    var q = [];
+    var all = document.getElementById('cfIncludeTemp') && document.getElementById('cfIncludeTemp').checked;
+    if (all) q.push('all=1');
+    var from = (document.getElementById('cfFrom') || {}).value;
+    var to = (document.getElementById('cfTo') || {}).value;
+    if (from) q.push('from=' + encodeURIComponent(from));
+    if (to) q.push('to=' + encodeURIComponent(to));
+    return q.length ? ('?' + q.join('&')) : '';
+  }
+
+  function downloadCsv() {
     if (!token()) return alert('وارد شوید');
     var headers = { Authorization: 'Bearer ' + token() };
-    fetch(path, { headers: headers }).then(function (r) {
+    fetch('/api/accounting/export/cash-flow.csv' + queryString(), { headers: headers }).then(function (r) {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.blob();
     }).then(function (blob) {
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = filename;
+      a.download = 'cash-flow.csv';
       document.body.appendChild(a);
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
@@ -89,8 +100,10 @@
       '<h2>جریان وجوه نقد</h2>' +
       '<p class="note">بر اساس گردش حساب‌های صندوق (۱۱۰۱)، بانک (۱۱۰۲) و تنخواه (۱۱۰۳)</p>' +
       '<div class="filter-box">' +
-      '<label style="display:inline-flex;align-items:center;gap:6px;margin:6px 0">' +
-      '<input type="checkbox" id="cfIncludeTemp"> لحاظ اسناد موقت</label> ' +
+      '<label style="margin:0 4px">از</label><input type="date" id="cfFrom">' +
+      '<label style="margin:0 4px">تا</label><input type="date" id="cfTo">' +
+      '<label style="display:inline-flex;align-items:center;gap:6px;margin:6px 8px">' +
+      '<input type="checkbox" id="cfIncludeTemp"> اسناد موقت</label> ' +
       '<button type="button" class="btn btn-p" id="btnCfRun">بروزرسانی</button> ' +
       '<button type="button" class="btn btn-g" id="btnCfCsv">خروجی CSV</button> ' +
       '<button type="button" class="btn btn-ok" id="btnCfPrint">چاپ</button>' +
@@ -105,10 +118,7 @@
       if (dash) dash.classList.add('on');
     };
     document.getElementById('btnCfRun').onclick = loadCf;
-    document.getElementById('btnCfCsv').onclick = function () {
-      var all = document.getElementById('cfIncludeTemp') && document.getElementById('cfIncludeTemp').checked;
-      downloadCsv('/api/accounting/export/cash-flow.csv' + (all ? '?all=1' : ''), 'cash-flow.csv');
-    };
+    document.getElementById('btnCfCsv').onclick = downloadCsv;
     document.getElementById('btnCfPrint').onclick = function () {
       ensurePrintCss();
       window.print();
@@ -138,32 +148,9 @@
         host.appendChild(b2);
       }
     }
-    // side menu under reports
-    if (!document.getElementById('nav-cashflow')) {
-      var side = document.querySelector('.side');
-      if (side) {
-        var blocks = side.querySelectorAll('.block');
-        for (var i = 0; i < blocks.length; i++) {
-          var hd = blocks[i].querySelector('.hd');
-          if (hd && /گزارش/.test(hd.textContent || '')) {
-            var sub = blocks[i].querySelector('.sub');
-            if (sub) {
-              var b3 = document.createElement('button');
-              b3.type = 'button';
-              b3.id = 'nav-cashflow';
-              b3.textContent = 'جریان وجوه نقد';
-              b3.onclick = showPanel;
-              sub.appendChild(b3);
-            }
-            break;
-          }
-        }
-      }
-    }
   }
 
-  function rowsTable(title, items, amountKey) {
-    amountKey = amountKey || 'amount';
+  function rowsTable(title, items) {
     var html = '<h3 style="margin:14px 0 6px;color:#7dd3fc">' + title + '</h3>';
     if (!items || !items.length) {
       html += '<p class="empty">موردی نیست</p>';
@@ -173,7 +160,7 @@
     items.forEach(function (m) {
       html += '<tr><td>' + (m.number || '') + '</td><td>' + (m.dateFa || '') + '</td><td>' +
         (m.counterCode || '') + ' ' + (m.counterName || '') + '</td><td>' +
-        (m.description || '') + '</td><td>' + faNum(m[amountKey] || m.amount) + '</td></tr>';
+        (m.description || '') + '</td><td>' + faNum(m.amount) + '</td></tr>';
     });
     html += '</tbody></table>';
     return html;
@@ -186,9 +173,8 @@
       box.innerHTML = '<p class="empty">وارد شوید</p>';
       return;
     }
-    var all = document.getElementById('cfIncludeTemp') && document.getElementById('cfIncludeTemp').checked;
     box.innerHTML = '<p class="empty">در حال بارگذاری…</p>';
-    api('/api/accounting/cash-flow' + (all ? '?all=1' : '')).then(function (r) {
+    api('/api/accounting/cash-flow' + queryString()).then(function (r) {
       var html = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px">' +
         cell('موجودی اول', r.openingCash, '#94a3b8') +
         cell('ورودی', r.totalInflow, '#34d399') +
@@ -196,6 +182,10 @@
         cell('تغییر خالص', r.netChange, r.netChange >= 0 ? '#38bdf8' : '#fb923c') +
         cell('موجودی پایان', r.closingCash, '#a78bfa') +
         '</div>';
+
+      if (r.from || r.to) {
+        html += '<p class="note">بازه: ' + (r.from || '…') + ' تا ' + (r.to || '…') + '</p>';
+      }
 
       html += '<h3 style="margin:8px 0;color:#7dd3fc">موجودی حساب‌های نقدی</h3>';
       html += '<table class="sheet" style="width:100%;margin-bottom:12px"><thead><tr><th>کد</th><th>نام</th><th>مانده</th></tr></thead><tbody>';
@@ -231,35 +221,10 @@
       '<div style="font-size:12px;opacity:.85">' + label + '</div></div>';
   }
 
-  // Add print buttons to other report panels if present
-  function addPrintToReports() {
-    ['plBox', 'bsBox', 'tbBox'].forEach(function (id) {
-      var el = document.getElementById(id);
-      if (!el) return;
-      var card = el.closest('.card');
-      if (!card || card.querySelector('.btn-print-rep')) return;
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn btn-g btn-print-rep';
-      btn.textContent = 'چاپ';
-      btn.style.marginRight = '6px';
-      btn.onclick = function () {
-        ensurePrintCss();
-        // temporarily mark parent panel for print
-        var panel = el.closest('.panel');
-        if (panel) panel.id = panel.id || 'p-print-temp';
-        window.print();
-      };
-      var filter = card.querySelector('.filter-box');
-      if (filter) filter.appendChild(btn);
-    });
-  }
-
   function boot() {
     ensurePanel();
     ensureButtons();
     ensurePrintCss();
-    setTimeout(addPrintToReports, 1500);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
