@@ -1,5 +1,5 @@
 /**
- * Accounting engine v3 — double-entry + import local/effects
+ * Accounting engine v3.1 — double-entry + date range filters
  */
 'use strict';
 
@@ -55,6 +55,46 @@ function jalaliApprox(d) {
       year: 'numeric', month: '2-digit', day: '2-digit'
     }).format(d || new Date());
   } catch (e) { return ''; }
+}
+
+function parseDay(s) {
+  if (!s) return null;
+  const t = String(s).trim();
+  if (!t) return null;
+  // YYYY-MM-DD or ISO
+  const m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  }
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function voucherInRange(v, from, to) {
+  if (!from && !to) return true;
+  const raw = v.date || v.at || '';
+  const d = parseDay(raw) || (raw ? new Date(raw) : null);
+  if (!d || Number.isNaN(d.getTime())) return true; // keep if undated
+  if (from) {
+    const f = parseDay(from);
+    if (f && d < f) return false;
+  }
+  if (to) {
+    const t = parseDay(to);
+    if (t) {
+      const end = new Date(t.getTime());
+      end.setUTCHours(23, 59, 59, 999);
+      if (d > end) return false;
+    }
+  }
+  return true;
+}
+
+function listVouchersFiltered(db, opts) {
+  opts = opts || {};
+  return listVouchers(db, opts).filter(function (v) {
+    return voucherInRange(v, opts.from, opts.to);
+  });
 }
 
 function normalizeDb(raw) {
@@ -288,7 +328,6 @@ function effectToVoucherBody(fx) {
   let debitCode = String(fx.debitCode || fx.codeDebit || map.debit);
   let creditCode = String(fx.creditCode || fx.codeCredit || map.credit);
   const side = String(fx.side || 'debit').toLowerCase();
-  // if side is credit income-like, swap to sales pattern when only one amount
   if (side === 'credit' && !fx.debitCode && !fx.creditCode && (src === 'sales' || src === 'bank')) {
     debitCode = map.debit;
     creditCode = map.credit;
@@ -364,7 +403,7 @@ function trialBalance(db, opts) {
   accounts.forEach((a) => {
     map[a.code] = { code: a.code, name: a.name, type: a.type, debit: 0, credit: 0 };
   });
-  listVouchers(db).forEach((v) => {
+  listVouchersFiltered(db, opts).forEach((v) => {
     if (onlyPosted && v.status !== 'posted') return;
     (v.lines || []).forEach((l) => {
       if (!map[l.code]) map[l.code] = { code: l.code, name: l.desc || l.code, type: 'other', debit: 0, credit: 0 };
@@ -383,7 +422,7 @@ function trialBalance(db, opts) {
   const totalDebit = rows.reduce((s, r) => s + r.debit, 0);
   const totalCredit = rows.reduce((s, r) => s + r.credit, 0);
   return {
-    ok: true, onlyPosted, rows, totalDebit, totalCredit,
+    ok: true, onlyPosted, from: opts.from || null, to: opts.to || null, rows, totalDebit, totalCredit,
     balanced: Math.abs(totalDebit - totalCredit) < 0.01
   };
 }
@@ -394,7 +433,7 @@ function ledger(db, code, opts) {
   if (!code) return { ok: false, error: 'کد حساب لازم است' };
   const onlyPosted = opts.onlyPosted !== false;
   const entries = [];
-  listVouchers(db).forEach((v) => {
+  listVouchersFiltered(db, opts).forEach((v) => {
     if (onlyPosted && v.status !== 'posted') return;
     (v.lines || []).forEach((l) => {
       if (l.code !== code) return;
@@ -411,14 +450,14 @@ function ledger(db, code, opts) {
     return Object.assign({}, e, { runningBalance: run });
   });
   withRun.reverse();
-  return { ok: true, code, entries: withRun, balance: run };
+  return { ok: true, code, from: opts.from || null, to: opts.to || null, entries: withRun, balance: run };
 }
 
 function journal(db, opts) {
   opts = opts || {};
   const onlyPosted = opts.onlyPosted !== false;
   const rows = [];
-  listVouchers(db).forEach((v) => {
+  listVouchersFiltered(db, opts).forEach((v) => {
     if (onlyPosted && v.status !== 'posted') return;
     (v.lines || []).forEach((l, i) => {
       rows.push({
@@ -430,7 +469,7 @@ function journal(db, opts) {
   });
   rows.sort((a, b) => String(a.number).localeCompare(String(b.number), 'en', { numeric: true }));
   return {
-    ok: true, onlyPosted, rows,
+    ok: true, onlyPosted, from: opts.from || null, to: opts.to || null, rows,
     totalDebit: rows.reduce((s, r) => s + r.debit, 0),
     totalCredit: rows.reduce((s, r) => s + r.credit, 0)
   };
@@ -442,11 +481,11 @@ function generalLedger(db, opts) {
   const accounts = listAccounts(db);
   const sections = [];
   accounts.forEach((a) => {
-    const led = ledger(db, a.code, { onlyPosted });
+    const led = ledger(db, a.code, opts);
     if (!(led.entries || []).length && !opts.includeZero) return;
     sections.push({ code: a.code, name: a.name, type: a.type, balance: led.balance, entries: led.entries || [] });
   });
-  return { ok: true, onlyPosted, sections, accountCount: sections.length };
+  return { ok: true, onlyPosted, from: opts.from || null, to: opts.to || null, sections, accountCount: sections.length };
 }
 
 function summary(db) {
@@ -484,6 +523,9 @@ module.exports = {
   listAccounts,
   addAccount,
   listVouchers,
+  listVouchersFiltered,
+  voucherInRange,
+  parseDay,
   createVoucher,
   importLocalBatch,
   importEffects,
