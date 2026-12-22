@@ -1,11 +1,12 @@
-/** گزارش‌های دوره‌ای + فیلتر تاریخ + تطبیق بانک + چاپ/CSV */
+/** گزارش دوره‌ای یکپارچه + اتصال منوی کناری + چاپ سربرگ */
 (function () {
   'use strict';
-  if (window.__acctReportsUiV2) return;
-  window.__acctReportsUiV2 = true;
+  if (window.__acctReportsUiV3) return;
+  window.__acctReportsUiV3 = true;
 
   var TOKEN_KEYS = ['smart_suite_api_token', 'ss_token', 'suite_token', 'auth_token', 'jwt', 'token'];
   var lastReport = null;
+  var companyMeta = { name: 'سامانه حسابداری کامل', subtitle: 'گزارش مالی' };
 
   function token() {
     var stores = [];
@@ -57,15 +58,22 @@
     return q.length ? ('?' + q.join('&')) : '';
   }
 
-  function showPanel() {
+  function showPanel(optKind) {
     ensurePanel();
     document.querySelectorAll('.panel').forEach(function (p) { p.classList.remove('on'); });
     var panel = document.getElementById('p-reports-unified');
     if (panel) {
       panel.classList.add('on');
       try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+      if (optKind === 'trial-balance' || optKind === 'profit-loss' || optKind === 'balance-sheet') {
+        loadReport(optKind);
+      } else if (optKind === 'reconcile') {
+        loadReconcile();
+      }
     }
   }
+
+  window.__openUnifiedReports = showPanel;
 
   function ensurePanel() {
     if (document.getElementById('p-reports-unified')) return;
@@ -77,7 +85,7 @@
       '<div class="card has-exit" style="padding:14px">' +
       '<button type="button" class="btn-form-exit" id="btnRepExit">خروج</button>' +
       '<h2>گزارش‌های دوره‌ای</h2>' +
-      '<p class="note">تراز آزمایشی · سود و زیان · ترازنامه · تطبیق بانک — فیلتر تاریخ + چاپ</p>' +
+      '<p class="note">تراز آزمایشی · سود و زیان · ترازنامه · تطبیق بانک — فیلتر تاریخ · چاپ با سربرگ</p>' +
       '<div class="filter-box" style="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-bottom:10px">' +
       '<div><label>از</label><input type="date" id="repFrom"></div>' +
       '<div><label>تا</label><input type="date" id="repTo"></div>' +
@@ -86,10 +94,10 @@
       '<button type="button" class="btn btn-p" id="btnRepPl">سود و زیان</button>' +
       '<button type="button" class="btn btn-p" id="btnRepBs">ترازنامه</button>' +
       '<button type="button" class="btn btn-ok" id="btnRepRec">تطبیق بانک</button>' +
-      '<button type="button" class="btn" id="btnRepPrint" style="background:#1d4ed8;color:#fff">چاپ</button>' +
+      '<button type="button" class="btn" id="btnRepPrint" style="background:#1d4ed8;color:#fff">چاپ / PDF</button>' +
       '<button type="button" class="btn" id="btnRepCsv" style="background:#0f766e;color:#fff">CSV</button>' +
       '</div>' +
-      '<div id="repBox"><p class="empty">یک گزارش را انتخاب کنید</p></div>' +
+      '<div id="repBox"><p class="empty">یک گزارش را انتخاب کنید یا از منوی «گزارش و دفاتر» بیایید</p></div>' +
       '</div>';
     main.appendChild(panel);
 
@@ -106,17 +114,62 @@
     document.getElementById('btnRepCsv').onclick = exportCsv;
   }
 
+  function wireSidebar() {
+    // دکمه/آیتم منوی «گزارش و دفاتر»
+    var nodes = document.querySelectorAll('button, a, .nav-item, [data-panel], li, div');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (el.__repWired) continue;
+      var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (t === 'گزارش و دفاتر' || t.indexOf('گزارش و دفاتر') === 0) {
+        el.__repWired = true;
+        el.addEventListener('click', function (ev) {
+          // اجازه ناوبری داخلی اگر لازم؛ سپس پنل یکپارچه
+          setTimeout(function () { showPanel(); }, 50);
+        }, true);
+      }
+    }
+
+    // زیرمنوها اگر متن مشخص دارند
+    var map = [
+      { keys: ['تراز آزمایشی', 'ترازازمایشی'], kind: 'trial-balance' },
+      { keys: ['سود و زیان', 'سودوزیان'], kind: 'profit-loss' },
+      { keys: ['ترازنامه'], kind: 'balance-sheet' },
+      { keys: ['تطبیق بانک', 'بانک و صندوق'], kind: 'reconcile' },
+      { keys: ['دفتر کل', 'دفترروزنامه', 'دفتر روزنامه'], kind: 'trial-balance' }
+    ];
+    nodes = document.querySelectorAll('button, a, .nav-item, [data-panel]');
+    for (var j = 0; j < nodes.length; j++) {
+      var n = nodes[j];
+      if (n.__repSubWired) continue;
+      var tx = (n.textContent || '').replace(/\s+/g, ' ').trim();
+      for (var k = 0; k < map.length; k++) {
+        for (var m = 0; m < map[k].keys.length; m++) {
+          if (tx.indexOf(map[k].keys[m]) >= 0 && tx.length < 40) {
+            n.__repSubWired = true;
+            (function (kind) {
+              n.addEventListener('click', function () {
+                setTimeout(function () { showPanel(kind); }, 40);
+              }, true);
+            })(map[k].kind);
+          }
+        }
+      }
+    }
+  }
+
   function ensureBtn() {
-    if (document.getElementById('btnOpenReportsUnified')) return;
-    var host = document.querySelector('header .nav') || document.querySelector('.nav') || document.querySelector('header');
-    if (host) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.id = 'btnOpenReportsUnified';
-      b.textContent = 'گزارش دوره';
-      b.style.cssText = 'margin:0 4px;padding:7px 11px;border-radius:999px;border:1px solid #065f46;background:#059669;color:#fff;font-weight:700;cursor:pointer;font-size:.72rem';
-      b.onclick = showPanel;
-      host.appendChild(b);
+    if (!document.getElementById('btnOpenReportsUnified')) {
+      var host = document.querySelector('header .nav') || document.querySelector('.nav') || document.querySelector('header');
+      if (host) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.id = 'btnOpenReportsUnified';
+        b.textContent = 'گزارش دوره';
+        b.style.cssText = 'margin:0 4px;padding:7px 11px;border-radius:999px;border:1px solid #065f46;background:#059669;color:#fff;font-weight:700;cursor:pointer;font-size:.72rem';
+        b.onclick = function () { showPanel(); };
+        host.appendChild(b);
+      }
     }
     if (!document.getElementById('acctRepFab')) {
       var fab = document.createElement('button');
@@ -124,9 +177,27 @@
       fab.type = 'button';
       fab.textContent = 'گزارش دوره';
       fab.style.cssText = 'position:fixed;bottom:70px;right:18px;z-index:99998;padding:10px 14px;border-radius:999px;border:none;background:#059669;color:#fff;font-weight:800;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.35)';
-      fab.onclick = showPanel;
+      fab.onclick = function () { showPanel(); };
       document.body.appendChild(fab);
     }
+  }
+
+  function loadCompanyMeta() {
+    // از عنوان صفحه / هدر
+    try {
+      var h = document.querySelector('header b, .brand b, title');
+      if (h && h.textContent) companyMeta.name = h.textContent.trim().slice(0, 80);
+    } catch (e) {}
+    try {
+      var t = document.title || '';
+      if (t) companyMeta.subtitle = t.split('|')[0].trim();
+    } catch (e2) {}
+    // تلاش برای summary API
+    if (!token()) return;
+    api('/api/accounting/summary').then(function (s) {
+      if (s && s.companyName) companyMeta.name = s.companyName;
+      if (s && s.company) companyMeta.name = s.company;
+    }).catch(function () {});
   }
 
   function loadReport(kind) {
@@ -245,20 +316,40 @@
       alert('ابتدا یک گزارش بارگذاری کنید');
       return;
     }
-    var title = (lastReport && lastReport.kind) ? lastReport.kind : 'report';
-    var w = window.open('', '_blank', 'width=900,height=700');
-    if (!w) { alert('پنجره چاپ مسدود شد');
-      return;
-    }
+    var titleMap = {
+      'trial-balance': 'تراز آزمایشی',
+      'profit-loss': 'سود و زیان',
+      'balance-sheet': 'ترازنامه',
+      'reconcile': 'تطبیق بانک و صندوق'
+    };
+    var kind = (lastReport && lastReport.kind) || 'report';
+    var titleFa = titleMap[kind] || 'گزارش مالی';
+    var from = (document.getElementById('repFrom') || {}).value || '—';
+    var to = (document.getElementById('repTo') || {}).value || '—';
+    var now = new Date();
+    var printedAt = now.toLocaleString('fa-IR');
+    var w = window.open('', '_blank', 'width=920,height=720');
+    if (!w) { alert('پنجره چاپ مسدود شد — پاپ‌آپ را مجاز کنید'); return; }
     w.document.write(
       '<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8">' +
-      '<title>گزارش حسابداری - ' + title + '</title>' +
-      '<style>body{font-family:Tahoma,Arial,sans-serif;padding:20px;color:#111}' +
-      'table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #ccc;padding:6px 8px;text-align:right}' +
-      'h3,h4{margin:12px 0 6px}.note{color:#444;font-size:13px}@media print{button{display:none}}</style></head><body>' +
-      '<h2>سامانه حسابداری</h2>' +
+      '<title>' + titleFa + '</title>' +
+      '<style>' +
+      'body{font-family:Tahoma,"Segoe UI",Arial,sans-serif;padding:24px;color:#111;font-size:13px}' +
+      '.letterhead{border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:16px;display:flex;justify-content:space-between;gap:12px}' +
+      '.letterhead h1{margin:0;font-size:18px}.letterhead .meta{font-size:12px;color:#334155;text-align:left}' +
+      'table{border-collapse:collapse;width:100%;margin:12px 0}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:right}' +
+      'th{background:#f1f5f9}h3,h4{margin:14px 0 6px}.note{color:#475569;font-size:12px}' +
+      '.footer{margin-top:28px;padding-top:10px;border-top:1px dashed #94a3b8;font-size:11px;color:#64748b;display:flex;justify-content:space-between}' +
+      '@media print{body{padding:12px}button{display:none}}' +
+      '</style></head><body>' +
+      '<div class="letterhead">' +
+      '<div><h1>' + (companyMeta.name || 'حسابداری') + '</h1>' +
+      '<div class="note">' + titleFa + ' | ' + (companyMeta.subtitle || '') + '</div></div>' +
+      '<div class="meta">بازه: ' + from + ' تا ' + to + '<br>چاپ: ' + printedAt + '</div></div>' +
       '<div>' + box.innerHTML + '</div>' +
-      '<script>window.onload=function(){window.print();}<\/script></body></html>'
+      '<div class="footer"><span>سامانه یکپارچه هوشمند مالی و اداری</span><span>صفحه ۱</span></div>' +
+      '<script>window.onload=function(){setTimeout(function(){window.print()},200);}<\/script>' +
+      '</body></html>'
     );
     w.document.close();
   }
@@ -320,9 +411,12 @@
   function boot() {
     ensurePanel();
     ensureBtn();
+    wireSidebar();
+    loadCompanyMeta();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
-  setTimeout(boot, 600);
-  setTimeout(boot, 2000);
+  setTimeout(boot, 500);
+  setTimeout(boot, 1500);
+  setTimeout(boot, 3000);
 })();
