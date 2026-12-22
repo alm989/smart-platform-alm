@@ -1,17 +1,16 @@
-/** جریان وجوه نقد — از گردش حساب‌های نقدی */
+/** جریان وجوه نقد — از گردش حساب‌های نقدی + فیلتر تاریخ */
 'use strict';
 
 const engine = require('./accounting-engine');
 
-const DEFAULT_CASH_CODES = ['1101', '1102', '1103']; // صندوق، بانک، تنخواه
+const DEFAULT_CASH_CODES = ['1101', '1102', '1103'];
 
 function classifyCounter(code, type) {
-  // ساده: درآمد/فروش → عملیاتی ورودی؛ هزینه → عملیاتی خروجی؛ دارایی ثابت → سرمایه‌گذاری؛ بدهی/سرمایه → تأمین مالی
   if (type === 'income') return 'operating_in';
   if (type === 'expense') return 'operating_out';
   if (type === 'asset' && String(code).charAt(0) === '1' && DEFAULT_CASH_CODES.indexOf(code) < 0) {
     if (String(code).startsWith('15') || String(code).startsWith('14')) return 'investing';
-    return 'operating_out'; // موجودی/دریافتنی تقریباً عملیاتی
+    return 'operating_out';
   }
   if (type === 'liability') return 'financing';
   if (type === 'equity') return 'financing';
@@ -32,42 +31,31 @@ function cashFlow(db, opts) {
   const cashSet = {};
   cashCodes.forEach(function (c) { cashSet[c] = true; });
 
-  // opening balance of cash accounts from all vouchers chronologically is heavy;
-  // use trial balance net on cash as closing, and derive movements from lines
   const movements = [];
   let inflow = 0;
   let outflow = 0;
 
   const bySection = {
-    operating_in: [],
-    operating_out: [],
-    investing: [],
-    financing: [],
-    other: []
+    operating_in: [], operating_out: [], investing: [], financing: [], other: []
   };
   const sectionTotals = {
-    operating_in: 0,
-    operating_out: 0,
-    investing: 0,
-    financing: 0,
-    other: 0
+    operating_in: 0, operating_out: 0, investing: 0, financing: 0, other: 0
   };
 
-  const vouchers = engine.listVouchers(db);
+  const vouchers = engine.listVouchersFiltered
+    ? engine.listVouchersFiltered(db, opts)
+    : engine.listVouchers(db);
+
   vouchers.forEach(function (v) {
     if (onlyPosted && v.status !== 'posted') return;
     const lines = v.lines || [];
-    // Find cash side of voucher
     lines.forEach(function (cashLine) {
       if (!cashSet[cashLine.code]) return;
       const cashDebit = cashLine.debit || 0;
       const cashCredit = cashLine.credit || 0;
-      // counterpart lines (non-cash)
       lines.forEach(function (other) {
         if (cashSet[other.code]) return;
         if (!other.debit && !other.credit) return;
-        // when cash is debited (money in), counterpart is credited
-        // when cash is credited (money out), counterpart is debited
         let amount = 0;
         let direction = '';
         if (cashDebit > 0 && other.credit > 0) {
@@ -76,11 +64,6 @@ function cashFlow(db, opts) {
         } else if (cashCredit > 0 && other.debit > 0) {
           amount = Math.min(cashCredit, other.debit);
           direction = 'out';
-        } else if (cashDebit > 0 && other.debit > 0) {
-          // unusual same-side — skip
-          return;
-        } else if (cashCredit > 0 && other.credit > 0) {
-          return;
         } else {
           return;
         }
@@ -90,9 +73,6 @@ function cashFlow(db, opts) {
         let section = classifyCounter(other.code, otype);
         if (direction === 'in' && section === 'operating_out') section = 'operating_in';
         if (direction === 'out' && section === 'operating_in') section = 'operating_out';
-        if (direction === 'in' && section === 'investing') {
-          // فروش دارایی — سرمایه‌گذاری ورودی (منفی در بخش سرمایه‌گذاری رایج است)
-        }
 
         const row = {
           voucherId: v.id,
@@ -119,8 +99,12 @@ function cashFlow(db, opts) {
     });
   });
 
-  // Net cash from TB on cash accounts
-  const tb = engine.trialBalance(db, { onlyPosted: onlyPosted, includeZero: true });
+  const tb = engine.trialBalance(db, {
+    onlyPosted: onlyPosted,
+    includeZero: true,
+    from: opts.from,
+    to: opts.to
+  });
   let closingCash = 0;
   const cashBalances = [];
   (tb.rows || []).forEach(function (r) {
@@ -136,6 +120,8 @@ function cashFlow(db, opts) {
   return {
     ok: true,
     onlyPosted: onlyPosted,
+    from: opts.from || null,
+    to: opts.to || null,
     cashCodes: cashCodes,
     cashBalances: cashBalances,
     openingCash: openingCash,

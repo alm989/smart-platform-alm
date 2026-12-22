@@ -7,7 +7,12 @@ function profitLoss(db, opts) {
   opts = opts || {};
   const onlyPosted = opts.onlyPosted !== false;
   const accounts = engine.listAccounts(db);
-  const tb = engine.trialBalance(db, { onlyPosted: onlyPosted, includeZero: true });
+  const tb = engine.trialBalance(db, {
+    onlyPosted: onlyPosted,
+    includeZero: true,
+    from: opts.from,
+    to: opts.to
+  });
   const byCode = {};
   (tb.rows || []).forEach(function (r) { byCode[r.code] = r; });
 
@@ -42,6 +47,8 @@ function profitLoss(db, opts) {
   return {
     ok: true,
     onlyPosted: onlyPosted,
+    from: opts.from || null,
+    to: opts.to || null,
     income: income,
     expense: expense,
     totalIncome: totalIncome,
@@ -84,7 +91,6 @@ function closePeriod(db, user, opts) {
     return { ok: false, error: 'مانده درآمد/هزینه برای بستن وجود ندارد' };
   }
 
-  // balance check
   const d = lines.reduce(function (s, l) { return s + (l.debit || 0); }, 0);
   const c = lines.reduce(function (s, l) { return s + (l.credit || 0); }, 0);
   if (Math.abs(d - c) > 0.01) {
