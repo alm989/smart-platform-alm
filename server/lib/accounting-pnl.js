@@ -1,4 +1,4 @@
-/** Profit & Loss + period close v2 */
+/** Profit & Loss + period close v3 — year-end meta */
 'use strict';
 
 const engine = require('./accounting-engine');
@@ -152,12 +152,7 @@ function closePeriod(db, user, opts) {
     source: 'period-close',
     lines: lines,
     'ردیه‌ها': lines.map(function (l) {
-      return {
-        code: l.code,
-        desc: l.desc,
-        debit: l.debit,
-        credit: l.credit
-      };
+      return { code: l.code, desc: l.desc, debit: l.debit, credit: l.credit };
     })
   }, user || 'admin');
 
@@ -170,13 +165,51 @@ function closePeriod(db, user, opts) {
     };
   }
 
+  // Year-end meta for next steps (opening / lock)
+  if (!db.payload) db.payload = {};
+  if (!db.payload.meta) db.payload.meta = {};
+  db.payload.meta.lastClose = {
+    at: new Date().toISOString(),
+    by: user || 'admin',
+    voucherId: r.voucher && r.voucher.id,
+    voucherNumber: r.voucher && r.voucher.number,
+    netProfit: pl.netProfit,
+    resultLabel: pl.resultLabel,
+    totalIncome: pl.totalIncome,
+    totalExpense: pl.totalExpense,
+    from: opts.from || null,
+    to: opts.to || null
+  };
+
+  let autoLock = null;
+  if (opts.autoLock !== false && opts.from && opts.to) {
+    try {
+      const locks = require('./accounting-period-lock');
+      const lr = locks.addLock(db, {
+        from: opts.from,
+        to: opts.to,
+        note: 'قفل خودکار پس از بستن دوره'
+      }, user || 'admin');
+      if (lr && lr.ok) autoLock = lr.lock;
+    } catch (e) {
+      autoLock = { error: e.message };
+    }
+  }
+
   return {
     ok: true,
     message: 'سند بستن دوره ثبت شد. نتیجه: ' + (pl.resultLabel || '') + ' ' + Math.abs(pl.netProfit),
     voucher: r.voucher,
     skipped: !!r.skipped,
     profitLoss: pl,
-    lineCount: lines.length
+    lineCount: lines.length,
+    lastClose: db.payload.meta.lastClose,
+    autoLock: autoLock,
+    nextSteps: [
+      'قفل دوره بسته‌شده (اگر بازه مشخص بود خودکار می‌شود)',
+      'چاپ سود و زیان و ترازنامه پایان دوره',
+      'ثبت سند افتتاحیه دوره جدید در صورت نیاز'
+    ]
   };
 }
 
