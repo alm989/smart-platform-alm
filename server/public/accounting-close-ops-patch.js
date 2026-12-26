@@ -1,8 +1,8 @@
-/** v8.1 — تقویت واکنش دکمه بستن دوره / عملیات دوره (پس از accounting-reports-ui.js) */
+/** Close-period button hard bind - always visible feedback */
 (function () {
   'use strict';
-  if (window.__acctCloseOpsPatch) return;
-  window.__acctCloseOpsPatch = true;
+  if (window.__acctCloseOpsPatchV2) return;
+  window.__acctCloseOpsPatchV2 = true;
 
   function token() {
     var keys = ['smart_suite_api_token', 'ss_token', 'suite_token', 'auth_token', 'jwt', 'token'];
@@ -20,124 +20,151 @@
     return '';
   }
 
-  function api(path, opts) {
-    opts = opts || {};
+  function api(path, body) {
     var headers = { 'Content-Type': 'application/json; charset=utf-8' };
     var t = token();
     if (t) headers.Authorization = 'Bearer ' + t;
     return fetch(path, {
-      method: opts.method || 'GET',
+      method: 'POST',
       headers: headers,
-      body: opts.body ? JSON.stringify(opts.body) : undefined
+      body: JSON.stringify(body || {})
     }).then(function (r) {
-      return r.json().then(function (j) {
+      return r.text().then(function (txt) {
+        var j = {};
+        try { j = txt ? JSON.parse(txt) : {}; } catch (e) {
+          throw new Error('Bad JSON HTTP ' + r.status + ': ' + String(txt).slice(0, 120));
+        }
         if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
         return j;
       });
     });
   }
 
-  function setOpsStatus(msg, isErr) {
+  function status(msg, bad) {
+    var box = document.getElementById('repBox');
     var el = document.getElementById('opsStatusBar');
-    if (!el) {
-      var box = document.getElementById('repBox');
-      if (!box) return;
+    if (!el && box) {
       el = document.createElement('div');
       el.id = 'opsStatusBar';
-      el.style.cssText = 'margin:8px 0;padding:10px;border-radius:8px;font-weight:700';
+      el.style.cssText = 'margin:8px 0;padding:12px;border-radius:8px;font-weight:800;font-size:14px';
       box.insertBefore(el, box.firstChild);
     }
-    el.style.background = isErr ? '#7f1d1d' : '#14532d';
+    if (!el) {
+      try { console.log('[close-period]', msg); } catch (e) {}
+      return;
+    }
+    el.style.background = bad ? '#7f1d1d' : '#14532d';
     el.style.color = '#fff';
     el.textContent = msg;
   }
 
-  function bindCloseButton() {
-    var btn = document.getElementById('btnClosePeriod');
-    if (!btn || btn.__closeBound) return;
-    btn.__closeBound = true;
-    btn.addEventListener('click', function (ev) {
+  function onCloseClick(ev) {
+    if (ev) {
       ev.preventDefault();
       ev.stopPropagation();
-
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+    }
+    try {
+      status('Click received...', false);
       if (!token()) {
-        setOpsStatus('ابتدا وارد شوید', true);
-        alert('وارد نشده‌اید');
+        status('LOGIN REQUIRED', true);
+        alert('LOGIN REQUIRED - enter accounting first');
         return;
       }
-
-      var ok = window.confirm('بستن دوره قطعی شود؟\nاسناد درآمد/هزینه قطعی صفر می‌شوند و نتیجه به 3201 می‌رود.');
-      if (!ok) {
-        setOpsStatus('لغو شد توسط کاربر', true);
+      if (!window.confirm('Close period now?')) {
+        status('Cancelled by user', true);
         return;
       }
-
-      btn.disabled = true;
-      var oldText = btn.textContent;
-      btn.textContent = 'در حال بستن…';
-      setOpsStatus('درخواست بستن دوره ارسال شد…', false);
-
-      api('/api/accounting/close-period', {
-        method: 'POST',
-        body: { confirm: true }
-      }).then(function (r) {
-        var msg = (r && (r.message || r.error)) || 'انجام شد';
-        if (r && r.voucher) {
-          msg += ' | سند: ' + (r.voucher.number || r.voucher.id || '');
-        }
-        if (r && r.profitLoss) {
-          msg += ' | نتیجه: ' + (r.profitLoss.resultLabel || '') + ' ' +
-            (r.profitLoss.absResult != null ? r.profitLoss.absResult : r.profitLoss.netProfit);
-        }
-        setOpsStatus('✓ ' + msg, false);
-        alert(msg);
-        try {
-          if (typeof window.__openUnifiedReports === 'function') {
-            /* stay on ops */
-          }
-        } catch (e) {}
-      }).catch(function (e) {
-        var err = (e && e.message) ? e.message : String(e);
-        setOpsStatus('✗ ' + err, true);
-        alert('خطای بستن دوره:\n' + err);
-      }).finally(function () {
-        btn.disabled = false;
-        btn.textContent = oldText || 'بستن دوره (confirm)';
-      });
-    }, true);
-  }
-
-  function bindOpening() {
-    var btn = document.getElementById('btnOpening');
-    if (!btn || btn.__openBound) return;
-    btn.__openBound = true;
-    btn.addEventListener('click', function (ev) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (!confirm('ثبت سند افتتاحیه؟')) return;
-      btn.disabled = true;
-      setOpsStatus('ثبت افتتاحیه…', false);
-      api('/api/accounting/opening', { method: 'POST', body: { confirm: true } })
+      status('Sending close-period request...', false);
+      var btn = document.getElementById('btnClosePeriod');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Working...';
+      }
+      api('/api/accounting/close-period', { confirm: true })
         .then(function (r) {
-          var msg = 'افتتاحیه ثبت شد ' + ((r.voucher && (r.voucher.number || r.voucher.id)) || '');
-          setOpsStatus('✓ ' + msg, false);
-          alert(msg);
+          var msg = (r && (r.message || r.error)) || 'OK';
+          if (r && r.voucher) msg += ' | voucher ' + (r.voucher.number || r.voucher.id || '');
+          if (r && r.ok === false) {
+            status('FAIL: ' + msg, true);
+            alert('FAIL: ' + msg);
+            return;
+          }
+          status('OK: ' + msg, false);
+          alert('OK: ' + msg);
         })
         .catch(function (e) {
-          setOpsStatus('✗ ' + (e.message || e), true);
-          alert('خطا: ' + (e.message || e));
+          var err = (e && e.message) ? e.message : String(e);
+          status('ERROR: ' + err, true);
+          alert('ERROR: ' + err);
         })
-        .finally(function () { btn.disabled = false; });
-    }, true);
+        .then(function () {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Close period (confirm)';
+          }
+        });
+    } catch (ex) {
+      status('JS ERROR: ' + (ex.message || ex), true);
+      alert('JS ERROR: ' + (ex.message || ex));
+    }
   }
 
-  function observe() {
-    bindCloseButton();
-    bindOpening();
+  function onOpeningClick(ev) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    if (!token()) { alert('LOGIN REQUIRED'); return; }
+    if (!window.confirm('Create opening voucher?')) return;
+    status('Opening...', false);
+    api('/api/accounting/opening', { confirm: true })
+      .then(function (r) {
+        var msg = 'Opening OK ' + ((r.voucher && (r.voucher.number || r.voucher.id)) || '');
+        status(msg, false);
+        alert(msg);
+      })
+      .catch(function (e) {
+        status('Opening error: ' + (e.message || e), true);
+        alert('Opening error: ' + (e.message || e));
+      });
   }
 
-  var obs = new MutationObserver(function () { observe(); });
-  if (document.body) obs.observe(document.body, { childList: true, subtree: true });
-  setInterval(observe, 1500);
-  observe();
+  function bind() {
+    var btn = document.getElementById('btnClosePeriod');
+    if (btn && !btn.__hardClose) {
+      btn.__hardClose = true;
+      btn.onclick = onCloseClick;
+      btn.addEventListener('click', onCloseClick, true);
+      btn.style.cursor = 'pointer';
+      btn.style.pointerEvents = 'auto';
+      btn.removeAttribute('disabled');
+    }
+    var op = document.getElementById('btnOpening');
+    if (op && !op.__hardOpen) {
+      op.__hardOpen = true;
+      op.onclick = onOpeningClick;
+      op.addEventListener('click', onOpeningClick, true);
+    }
+  }
+
+  // Capture any button whose text looks like close-period (Persian or English)
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (!t) return;
+    var id = t.id || '';
+    var text = (t.textContent || '').replace(/\s+/g, ' ').trim();
+    if (id === 'btnClosePeriod' || /\u0628\u0633\u062a\u0646\s*\u062f\u0648\u0631\u0647|Close period/i.test(text)) {
+      if (t.tagName === 'BUTTON' || t.closest('button')) {
+        var b = t.tagName === 'BUTTON' ? t : t.closest('button');
+        if (b && !b.__viaCapture) {
+          b.__viaCapture = true;
+          setTimeout(function () { b.__viaCapture = false; }, 500);
+          onCloseClick(ev);
+        }
+      }
+    }
+  }, true);
+
+  setInterval(bind, 800);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);
+  else bind();
+  try { console.log('[accounting-close-ops-patch] loaded'); } catch (e) {}
 })();

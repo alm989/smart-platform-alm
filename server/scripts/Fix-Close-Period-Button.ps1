@@ -1,8 +1,9 @@
-# Fix close-period button feedback + pnl v2
+# ASCII-only installer for close-period feedback
 $ErrorActionPreference = 'Stop'
-$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$root = (Get-Location).Path
 if (-not (Test-Path (Join-Path $root 'server\public'))) {
-  $root = Get-Location
+  Write-Host 'Run from project root D:\smart-platform-alm'
+  exit 1
 }
 Write-Host "Root: $root"
 
@@ -16,7 +17,7 @@ foreach ($f in $files) {
   $local = Join-Path $root ($f -replace '/', '\')
   $dir = Split-Path $local -Parent
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-  Invoke-WebRequest "$base/$f" -OutFile $local -UseBasicParsing
+  Invoke-WebRequest -Uri "$base/$f" -OutFile $local -UseBasicParsing
   Write-Host "OK $f"
 }
 
@@ -31,20 +32,31 @@ $repTag = '<script src="accounting-reports-ui.js"></script>'
 foreach ($hp in $htmlPaths) {
   if (-not (Test-Path $hp)) { continue }
   $c = [System.IO.File]::ReadAllText($hp)
+  $changed = $false
+  if ($c -notmatch [regex]::Escape($repTag)) {
+    if ($c -match '</body>') {
+      $c = $c.Replace('</body>', "$repTag`r`n</body>")
+      $changed = $true
+      Write-Host "Injected reports-ui into $hp"
+    }
+  }
   if ($c -notmatch [regex]::Escape($needle)) {
     if ($c -match [regex]::Escape($repTag)) {
       $c = $c.Replace($repTag, "$repTag`r`n$tag")
+      $changed = $true
     } elseif ($c -match '</body>') {
       $c = $c.Replace('</body>', "$tag`r`n</body>")
-    } else {
-      $c = $c + "`r`n$tag`r`n"
+      $changed = $true
     }
+    if ($changed) { Write-Host "Injected close-ops patch into $hp" }
+  } else {
+    Write-Host "Already has patch: $hp"
+  }
+  if ($changed) {
     $utf8 = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText($hp, $c, $utf8)
-    Write-Host "Injected patch into $hp"
-  } else {
-    Write-Host "Already injected: $hp"
   }
 }
 
-Write-Host "DONE. Restart server, Ctrl+Shift+R, then: گزارش دوره > عملیات دوره > بستن دوره"
+Write-Host 'DONE. Restart server. Hard refresh browser (Ctrl+Shift+R).'
+Write-Host 'Then open Reports Period > Period Ops > Close Period'
