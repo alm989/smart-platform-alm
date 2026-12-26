@@ -1,122 +1,137 @@
-# Module server persist + route inject (ASCII)
+# Safe module persist install (ASCII only, simple replace)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Location).Path
-if (-not (Test-Path (Join-Path $root 'server'))) { Write-Host 'Run from project root'; exit 1 }
-$base = 'https://raw.githubusercontent.com/alm989/smart-platform-alm/main'
+$serverDir = Join-Path $root 'server'
+if (-not (Test-Path $serverDir)) {
+  Write-Host 'Run from D:\smart-platform-alm'
+  exit 1
+}
 
-@(
+$base = 'https://raw.githubusercontent.com/alm989/smart-platform-alm/main'
+$files = @(
   'server/lib/module-persist.js',
+  'server/lib/module-api.js',
   'server/public/suite-module-persist.js'
-) | ForEach-Object {
-  $local = Join-Path $root ($_ -replace '/', '\')
+)
+foreach ($f in $files) {
+  $local = Join-Path $root ($f.Replace('/', '\'))
   $dir = Split-Path $local -Parent
   if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-  Invoke-WebRequest -Uri "$base/$_" -OutFile $local -UseBasicParsing
-  Write-Host "OK $_"
+  Invoke-WebRequest -Uri ($base + '/' + $f) -OutFile $local -UseBasicParsing
+  Write-Host ('OK ' + $f)
 }
 
-# Inject routes into server.js (minimal, idempotent)
-$server = Join-Path $root 'server\server.js'
-$sj = [System.IO.File]::ReadAllText($server)
-if ($sj -notmatch 'module-persist') {
+$serverJs = Join-Path $serverDir 'server.js'
+if (-not (Test-Path $serverJs)) {
+  Write-Host 'server.js missing'
+  exit 1
+}
+
+# backup
+$bak = Join-Path $serverDir ('server.js.bak-modapi-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+Copy-Item $serverJs $bak -Force
+Write-Host ('Backup: ' + $bak)
+
+$sj = [System.IO.File]::ReadAllText($serverJs)
+
+# 1) require once
+$reqLine = "const moduleApi = require('./lib/module-api');"
+if ($sj -notmatch 'lib/module-api') {
   if ($sj -match "require\('./lib/rbac") {
-    $sj = $sj -replace "(require\('./lib/rbac[^']*'\);)", "`$1`r`nconst modulePersist = require('./lib/module-persist');"
+    $sj = $sj.Replace("require('./lib/rbac-modules');", "require('./lib/rbac-modules');`r`n" + $reqLine)
+  } elseif ($sj -match "'use strict';") {
+    $sj = $sj.Replace("'use strict';", "'use strict';`r`n" + $reqLine)
   } else {
-    $sj = "const modulePersist = require('./lib/module-persist');`r`n" + $sj
+    $sj = $reqLine + "`r`n" + $sj
   }
+  Write-Host 'require added'
+} else {
+  Write-Host 'require already present'
 }
 
-if ($sj -notmatch "/api/modules/") {
-  $block = @'
+# 2) call near start of handleApi - unique marker
+$marker = 'MODULE_API_HOOK_V1'
+if ($sj -notmatch $marker) {
+  $hook = @"
 
-  // ---- Module JSON persist (for accounting sync) ----
-  if (pathname === '/api/modules' && method === 'GET') {
-    try {
-      const dataDir = path.join(DATA, 'modules');
-      return send(res, 200, modulePersist.listModules(dataDir));
-    } catch (e) {
-      return send(res, 500, { ok: false, error: e.message });
+  // $marker
+  try {
+    if (typeof moduleApi !== 'undefined' && moduleApi && typeof moduleApi.tryHandle === 'function') {
+      const _modUser = (typeof s !== 'undefined' && s && s.user) ? s.user : 'admin';
+      const _handledMod = await moduleApi.tryHandle(req, res, url, {
+        send: typeof send === 'function' ? send : (typeof sendJson === 'function' ? sendJson : null),
+        readBody: typeof readBody === 'function' ? readBody : null,
+        DATA: typeof DATA !== 'undefined' ? DATA : path.join(ROOT, 'data'),
+        user: _modUser
+      });
+      if (_handledMod) return;
     }
-  }
-  if (pathname.startsWith('/api/modules/') && method === 'GET') {
+  } catch (_modErr) {
     try {
-      const name = decodeURIComponent(pathname.slice('/api/modules/'.length).split('/')[0]);
-      const dataDir = path.join(DATA, 'modules');
-      const r = modulePersist.readModule(dataDir, name);
-      return send(res, r.ok ? 200 : 400, r);
-    } catch (e) {
-      return send(res, 500, { ok: false, error: e.message });
-    }
-  }
-  if (pathname.startsWith('/api/modules/') && (method === 'PUT' || method === 'POST') ) {
-    try {
-      const name = decodeURIComponent(pathname.slice('/api/modules/'.length).split('/')[0]);
-      const body = await readBody(req);
-      // auth: prefer session if available
-      let user = 'admin';
-      try {
-        if (typeof requireAuth === 'function') {
-          /* optional */
-        }
-      } catch (e0) {}
-      try {
-        const auth = req.headers['authorization'] || '';
-        if (auth && typeof jwtLib !== 'undefined') {
-          /* token parsed elsewhere in handleApi usually */
-        }
-      } catch (e1) {}
-      const dataDir = path.join(DATA, 'modules');
-      const r = modulePersist.writeModule(dataDir, name, body, user);
-      return send(res, r.ok ? 200 : 400, r);
-    } catch (e) {
-      return send(res, 500, { ok: false, error: e.message });
-    }
+      if (typeof send === 'function') return send(res, 500, { ok: false, error: String(_modErr && _modErr.message || _modErr) });
+    } catch (_e2) {}
   }
 
-'@
-  if ($sj -match "async function handleApi") {
-    # insert near start of handleApi after health if possible
-    if ($sj -match "pathname === '/api/health'") {
-      $sj = $sj -replace "(if \(pathname === '/api/health'[^\n]+\n(?:.*\n){0,25}?\}")", "`$1`r`n$block"
-    } else {
-      $sj = $sj -replace "(async function handleApi\([^)]*\) \{)", "`$1`r`n$block"
-    }
-    Write-Host 'server.js routes injected'
+"@
+  $needle = 'async function handleApi(req, res, url) {'
+  if ($sj.Contains($needle)) {
+    $sj = $sj.Replace($needle, $needle + $hook)
+    Write-Host 'hook inserted in handleApi'
   } else {
-    Write-Host 'WARN: handleApi not found - manual route needed'
+    $needle2 = 'async function handleApi(req, res, url)'
+    if ($sj.Contains($needle2)) {
+      Write-Host 'WARN: handleApi signature differs; trying brace search'
+      $idx = $sj.IndexOf($needle2)
+      $brace = $sj.IndexOf('{', $idx)
+      if ($brace -gt 0) {
+        $sj = $sj.Insert($brace + 1, $hook)
+        Write-Host 'hook inserted after handleApi brace'
+      } else {
+        Write-Host 'ERROR: could not find insert point'
+        Copy-Item $bak $serverJs -Force
+        exit 1
+      }
+    } else {
+      Write-Host 'ERROR: handleApi not found - restored backup'
+      Copy-Item $bak $serverJs -Force
+      exit 1
+    }
   }
 } else {
-  Write-Host 'server.js already has /api/modules'
+  Write-Host 'hook already present'
 }
 
 $utf8 = New-Object System.Text.UTF8Encoding $false
-[System.IO.File]::WriteAllText($server, $sj, $utf8)
+[System.IO.File]::WriteAllText($serverJs, $sj, $utf8)
 
 # syntax check
-Push-Location (Join-Path $root 'server')
-try {
-  node --check .\server.js
-  Write-Host 'syntax OK'
-} catch {
-  Write-Host 'SYNTAX ERROR - restoring from git recommended'
-  Write-Host $_.Exception.Message
+Push-Location $serverDir
+$check = & node --check .\server.js 2>&1
+if ($LASTEXITCODE -ne 0) {
+  Write-Host 'SYNTAX ERROR - restoring backup'
+  Write-Host $check
+  Copy-Item $bak $serverJs -Force
+  Pop-Location
+  exit 1
 }
+Write-Host 'syntax OK'
 Pop-Location
 
+# inject script into module html pages
 $tag = '<script src="suite-module-persist.js"></script>'
-Get-ChildItem (Join-Path $root 'server\public') -Filter '*.html' -File | Where-Object {
-  $_.Name -match 'sales|bank|cashbox|purchase|payroll|warehouse|petty|tax|budget|contract|project|fleet|personnel|accounting|suite'
+$pub = Join-Path $serverDir 'public'
+Get-ChildItem $pub -Filter '*.html' -File -ErrorAction SilentlyContinue | Where-Object {
+  $_.Name -match 'sales|bank|cashbox|purchase|payroll|warehouse|petty|tax|budget|contract|project|fleet|personnel|suite|accounting'
 } | ForEach-Object {
   $h = [System.IO.File]::ReadAllText($_.FullName)
   if ($h -notmatch 'suite-module-persist\.js') {
     if ($h -match '</body>') {
-      $h = $h.Replace('</body>', "$tag`r`n</body>")
+      $h = $h.Replace('</body>', $tag + "`r`n</body>")
       [System.IO.File]::WriteAllText($_.FullName, $h, $utf8)
-      Write-Host "Injected $($_.Name)"
+      Write-Host ('Injected ' + $_.Name)
     }
   }
 }
 
 Write-Host 'DONE. Restart server.'
-Write-Host 'PUT /api/modules/{name}  GET /api/modules'
-Write-Host 'After save in module UI, data writes to server/data/modules'
+Write-Host 'Test: GET http://127.0.0.1:8787/api/modules'
