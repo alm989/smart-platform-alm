@@ -1,5 +1,5 @@
 /**
- * Accounting engine v3.1 — double-entry + date range filters
+ * Accounting engine v3.2 — posted status fix (status OR وضعیت)
  */
 'use strict';
 
@@ -57,15 +57,22 @@ function jalaliApprox(d) {
   } catch (e) { return ''; }
 }
 
+function isPostedRaw(v) {
+  if (!v) return false;
+  const st = String(v.status || '').toLowerCase().trim();
+  const fa = String(v['وضعیت'] || v.statusFa || '').trim();
+  if (st === 'posted' || st === 'final' || st === 'closed') return true;
+  if (fa === 'قطعی' || fa === 'دائم' || fa === 'posted' || fa === 'نهایی') return true;
+  if (st === 'قطعی' || st === 'دائم') return true;
+  return false;
+}
+
 function parseDay(s) {
   if (!s) return null;
   const t = String(s).trim();
   if (!t) return null;
-  // YYYY-MM-DD or ISO
   const m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) {
-    return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-  }
+  if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
   const d = new Date(t);
   return Number.isNaN(d.getTime()) ? null : d;
 }
@@ -74,7 +81,7 @@ function voucherInRange(v, from, to) {
   if (!from && !to) return true;
   const raw = v.date || v.at || '';
   const d = parseDay(raw) || (raw ? new Date(raw) : null);
-  if (!d || Number.isNaN(d.getTime())) return true; // keep if undated
+  if (!d || Number.isNaN(d.getTime())) return true;
   if (from) {
     const f = parseDay(from);
     if (f && d < f) return false;
@@ -101,7 +108,7 @@ function normalizeDb(raw) {
   const wrap = raw && typeof raw === 'object' ? raw : {};
   let payload = wrap.payload;
   if (!payload || typeof payload !== 'object') {
-    payload = { version: 3, stores: { code: [], voucher: [] }, meta: { engine: 'accounting-engine-v3' } };
+    payload = { version: 3, stores: { code: [], voucher: [] }, meta: { engine: 'accounting-engine-v3.2' } };
   }
   if (!payload.stores) payload.stores = {};
   if (!Array.isArray(payload.stores.code)) payload.stores.code = [];
@@ -168,14 +175,15 @@ function normalizeVoucherView(v) {
   }));
   const debit = mapped.reduce((s, l) => s + l.debit, 0);
   const credit = mapped.reduce((s, l) => s + l.credit, 0);
+  const posted = isPostedRaw(v);
   return {
     id: v.id,
     number: String(v.number || v['شماره'] || ''),
     date: v.date || v.at || '',
     dateFa: v.dateFa || v['تاریخ'] || '',
     type: v.type || v['نوع'] || 'عمومی',
-    status: v.status || (v['وضعیت'] === 'قطعی' ? 'posted' : 'temp'),
-    statusFa: v['وضعیت'] || (v.status === 'posted' ? 'قطعی' : 'موقت'),
+    status: posted ? 'posted' : 'temp',
+    statusFa: posted ? 'قطعی' : 'موقت',
     description: v.description || v['شرح'] || '',
     debit, credit,
     balanced: Math.abs(debit - credit) < 0.01,
@@ -191,17 +199,22 @@ function normalizeVoucherView(v) {
 function listVouchers(db, opts) {
   opts = opts || {};
   let rows = (db.payload.stores.voucher || []).filter((v) => v && !v.deleted);
+  const mapped = rows.map(normalizeVoucherView);
   if (opts.status) {
-    rows = rows.filter((v) => String(v.status || v['وضعیت'] || '') === opts.status
-      || (opts.status === 'موقت' && (v.status === 'temp' || v['وضعیت'] === 'موقت'))
-      || (opts.status === 'قطعی' && (v.status === 'posted' || v['وضعیت'] === 'قطعی')));
+    const want = String(opts.status);
+    return mapped.filter((v) => {
+      if (want === 'موقت' || want === 'temp') return v.status === 'temp';
+      if (want === 'قطعی' || want === 'posted') return v.status === 'posted';
+      return v.status === want || v.statusFa === want;
+    });
   }
-  return rows.map(normalizeVoucherView);
+  return mapped;
 }
 
 function findRawVoucher(db, id) {
   return (db.payload.stores.voucher || []).find((v) => v && !v.deleted && (
-    v.id === id || v.localId === id || v.clientId === id || v.effectId === id
+    v.id === id || v.localId === id || v.clientId === id || v.effectId === id ||
+    String(v.number || v['شماره'] || '') === String(id)
   ));
 }
 
@@ -327,11 +340,6 @@ function effectToVoucherBody(fx) {
   const map = SOURCE_ACCOUNT_MAP[src] || SOURCE_ACCOUNT_MAP.default;
   let debitCode = String(fx.debitCode || fx.codeDebit || map.debit);
   let creditCode = String(fx.creditCode || fx.codeCredit || map.credit);
-  const side = String(fx.side || 'debit').toLowerCase();
-  if (side === 'credit' && !fx.debitCode && !fx.creditCode && (src === 'sales' || src === 'bank')) {
-    debitCode = map.debit;
-    creditCode = map.credit;
-  }
   const desc = String(fx.description || fx.subject || fx.note || ('اثر ماژول ' + src));
   return {
     id: 'fx_' + (fx.id || uid('e')),
@@ -374,7 +382,10 @@ function importEffects(db, effects, user) {
 
 function setVoucherStatus(db, id, status, user) {
   const list = db.payload.stores.voucher || [];
-  const idx = list.findIndex((v) => v && (v.id === id || v.localId === id || v.effectId === id));
+  const idx = list.findIndex((v) => v && (
+    v.id === id || v.localId === id || v.effectId === id ||
+    String(v.number || v['شماره'] || '') === String(id)
+  ));
   if (idx < 0) return { ok: false, error: 'سند یافت نشد' };
   const v = list[idx];
   if (v.deleted) return { ok: false, error: 'سند حذف شده است' };
@@ -393,6 +404,32 @@ function setVoucherStatus(db, id, status, user) {
   v.updatedBy = user || 'admin';
   list[idx] = v;
   return { ok: true, voucher: normalizeVoucherView(v) };
+}
+
+/** Mark all balanced temp vouchers as posted */
+function postAllTemp(db, user) {
+  const list = db.payload.stores.voucher || [];
+  let posted = 0;
+  let skipped = 0;
+  let failed = 0;
+  const results = [];
+  list.forEach((v) => {
+    if (!v || v.deleted) return;
+    if (isPostedRaw(v)) { skipped++; return; }
+    const view = normalizeVoucherView(v);
+    if (!view.balanced) {
+      failed++;
+      results.push({ id: v.id, ok: false, error: 'تراز نیست' });
+      return;
+    }
+    v.status = 'posted';
+    v['وضعیت'] = 'قطعی';
+    v.updatedAt = nowIso();
+    v.updatedBy = user || 'admin';
+    posted++;
+    results.push({ id: v.id, number: view.number, ok: true });
+  });
+  return { ok: true, posted, skipped, failed, results };
 }
 
 function trialBalance(db, opts) {
@@ -499,43 +536,41 @@ function summary(db) {
     tempCount: vouchers.filter((v) => v.status === 'temp').length,
     postedCount: vouchers.filter((v) => v.status === 'posted').length,
     trialBalanced: tb.balanced,
-    totalDebitPosted: tb.totalDebit,
-    totalCreditPosted: tb.totalCredit,
-    importedEffects: (db.payload.meta && db.payload.meta.importedEffectIds
-      ? db.payload.meta.importedEffectIds.length : 0)
+    totalDebit: tb.totalDebit,
+    totalCredit: tb.totalCredit,
+    engine: 'v3.2'
   };
 }
 
 function touch(db, user) {
-  db.version = (db.version || 0) + 1;
   db.updatedAt = nowIso();
   db.updatedBy = user || 'admin';
-  db.payload.version = (db.payload.version || 0) + 1;
-  db.payload.updatedAt = db.updatedAt;
+  db.version = (db.version || 0) + 1;
+  if (db.payload) {
+    db.payload.updatedAt = db.updatedAt;
+  }
   return db;
 }
 
 module.exports = {
   DEFAULT_CHART,
-  SOURCE_ACCOUNT_MAP,
   normalizeDb,
   ensureChart,
   listAccounts,
   addAccount,
   listVouchers,
   listVouchersFiltered,
-  voucherInRange,
-  parseDay,
   createVoucher,
   importLocalBatch,
   importEffects,
-  effectToVoucherBody,
   setVoucherStatus,
+  postAllTemp,
   trialBalance,
   ledger,
   journal,
   generalLedger,
   summary,
   touch,
+  isPostedRaw,
   normalizeVoucherView
 };
