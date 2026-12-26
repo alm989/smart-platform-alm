@@ -1,4 +1,4 @@
-/** Profit & Loss + period close */
+/** Profit & Loss + period close v2 */
 'use strict';
 
 const engine = require('./accounting-engine');
@@ -59,9 +59,36 @@ function profitLoss(db, opts) {
   };
 }
 
+function ensureRetainedEarnings(db) {
+  try {
+    const list = engine.listAccounts(db) || [];
+    const found = list.some(function (a) { return String(a.code) === '3201'; });
+    if (found) return { ok: true, created: false };
+    if (typeof engine.addAccount === 'function') {
+      const r = engine.addAccount(db, {
+        code: '3201',
+        name: 'سود و زیان انباشته',
+        type: 'equity',
+        'کد': '3201',
+        'نام': 'سود و زیان انباشته'
+      }, 'system');
+      return { ok: !!(r && r.ok !== false), created: true, result: r };
+    }
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+  return { ok: true, created: false };
+}
+
 function closePeriod(db, user, opts) {
   opts = opts || {};
-  const pl = profitLoss(db, { onlyPosted: true });
+  ensureRetainedEarnings(db);
+
+  const pl = profitLoss(db, {
+    onlyPosted: true,
+    from: opts.from,
+    to: opts.to
+  });
   const lines = [];
 
   pl.income.forEach(function (row) {
@@ -87,31 +114,70 @@ function closePeriod(db, user, opts) {
     lines.push({ code: '3201', desc: 'زیان خالص دوره', debit: -net, credit: 0 });
   }
 
-  if (lines.length < 2) {
-    return { ok: false, error: 'مانده درآمد/هزینه برای بستن وجود ندارد' };
+  if (!lines.length) {
+    return {
+      ok: false,
+      error: 'هیچ درآمد/هزینهٔ قطعی برای بستن نیست. ابتدا اسناد را قطعی کنید یا گردش ثبت کنید.',
+      profitLoss: pl
+    };
   }
 
-  const d = lines.reduce(function (s, l) { return s + (l.debit || 0); }, 0);
-  const c = lines.reduce(function (s, l) { return s + (l.credit || 0); }, 0);
+  if (lines.length === 1 && net === 0) {
+    return {
+      ok: false,
+      error: 'نتیجه دوره صفر است و ردیف قابل بستن نیست.',
+      profitLoss: pl
+    };
+  }
+
+  const d = lines.reduce(function (s, l) { return s + (Number(l.debit) || 0); }, 0);
+  const c = lines.reduce(function (s, l) { return s + (Number(l.credit) || 0); }, 0);
   if (Math.abs(d - c) > 0.01) {
-    return { ok: false, error: 'سند بستن تراز نیست: بدهکار=' + d + ' بستانکار=' + c };
+    return {
+      ok: false,
+      error: 'سند بستن تراز نیست: بدهکار=' + d + ' بستانکار=' + c,
+      profitLoss: pl,
+      linesPreview: lines
+    };
   }
 
   const r = engine.createVoucher(db, {
     description: opts.description || 'سند بستن دوره مالی',
+    'شرح': opts.description || 'سند بستن دوره مالی',
     type: 'اختتامیه',
+    'نوع': 'اختتامیه',
     post: true,
+    status: 'posted',
+    'وضعیت': 'قطعی',
     source: 'period-close',
-    lines: lines
+    lines: lines,
+    'ردیه‌ها': lines.map(function (l) {
+      return {
+        code: l.code,
+        desc: l.desc,
+        debit: l.debit,
+        credit: l.credit
+      };
+    })
   }, user || 'admin');
 
-  if (!r.ok) return r;
+  if (!r || !r.ok) {
+    return {
+      ok: false,
+      error: (r && r.error) || 'ثبت سند بستن ناموفق بود',
+      profitLoss: pl,
+      detail: r
+    };
+  }
+
   return {
     ok: true,
+    message: 'سند بستن دوره ثبت شد. نتیجه: ' + (pl.resultLabel || '') + ' ' + Math.abs(pl.netProfit),
     voucher: r.voucher,
     skipped: !!r.skipped,
-    profitLoss: pl
+    profitLoss: pl,
+    lineCount: lines.length
   };
 }
 
-module.exports = { profitLoss, closePeriod };
+module.exports = { profitLoss, closePeriod, ensureRetainedEarnings };
