@@ -6,7 +6,7 @@ class ReportAgent extends BaseAgent {
   constructor(config = {}) {
     super(
       'report_agent',
-      'ایجنت گزارش مالی',
+      '╪º█î╪¼┘å╪¬ ┌»╪▓╪º╪▒╪┤ ┘à╪º┘ä█î',
       ['financial_report', 'report_financial', 'summary_report'],
       config
     );
@@ -25,6 +25,80 @@ class ReportAgent extends BaseAgent {
       candidates[0];
   }
 
+  // REPORT_AGENT_ENGINE_SUMMARY_V2
+  loadAccountingModule() {
+    try {
+      const file = path.join(this.dataDir, 'accounting.json');
+      if (!fs.existsSync(file)) return null;
+      let raw = fs.readFileSync(file, 'utf8');
+      if (raw && raw.charCodeAt(0) === 0xFEFF) raw = raw.slice(1);
+      return JSON.parse(raw);
+    } catch (_) { return null; }
+  }
+
+  _num(v) {
+    if (typeof v === 'number') return v;
+    const s = String(v != null ? v : '')
+      .replace(/[█░-█╣]/g, d => '█░█▒█▓█│█┤█╡█╢█╖█╕█╣'.indexOf(d))
+      .replace(/,/g, '')
+      .replace(/[^\d.-]/g, '');
+    const n = parseFloat(s);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  summarizeAccounting() {
+    const mod = this.loadAccountingModule();
+    const stores = (mod && mod.payload && mod.payload.stores) || (mod && mod.stores) || {};
+    const codes = stores.code || stores.account || [];
+    const allV = (stores.voucher || []).filter(v => v && !v.deleted);
+    const isTemp = v => (v['┘ê╪╢╪╣█î╪¬'] === '┘à┘ê┘é╪¬' || v.status === 'temp' || v.status === 'draft');
+    const isPosted = v => (v['┘ê╪╢╪╣█î╪¬'] === '┘é╪╖╪╣█î' || v.status === 'posted');
+    const temp = allV.filter(isTemp);
+    const posted = allV.filter(isPosted);
+    const sumDebit = arr => arr.reduce((s, v) => s + this._num(v['╪¿╪»┘ç┌⌐╪º╪▒'] != null ? v['╪¿╪»┘ç┌⌐╪º╪▒'] : v.debit), 0);
+    const sumCredit = arr => arr.reduce((s, v) => s + this._num(v['╪¿╪│╪¬╪º┘å┌⌐╪º╪▒'] != null ? v['╪¿╪│╪¬╪º┘å┌⌐╪º╪▒'] : v.credit), 0);
+    const tempDebit = sumDebit(temp);
+    const tempCredit = sumCredit(temp);
+    const postedDebit = sumDebit(posted);
+    const postedCredit = sumCredit(posted);
+    const totalDebit = sumDebit(allV);
+    const totalCredit = sumCredit(allV);
+        // REPORT_AGENT_EXPENSE_ALIGN_V1
+    let expenseFromVouchers = 0;
+    allV.forEach((v) => {
+      const desc = String(v['╪┤╪▒╪¡'] || v.description || '');
+      const src0 = String(v.source || '');
+      const rows = v['╪▒╪»█î┘üΓÇî┘ç╪º'] || v.lines || [];
+      let isExp = /┘ç╪▓█î┘å┘ç|expense/i.test(desc) || /expense|accounting-agent/i.test(src0);
+      let rowDebit = 0;
+      if (Array.isArray(rows)) {
+        for (const r of rows) {
+          const code = String((r && (r.code || r['┌⌐╪»'] || '')) || '');
+          const d = this._num(r && (r.debit != null ? r.debit : r['╪¿╪»┘ç┌⌐╪º╪▒']));
+          if (/^61/.test(code)) { isExp = true; rowDebit += d; }
+        }
+      }
+      if (isExp) {
+        expenseFromVouchers += rowDebit > 0 ? rowDebit : this._num(v['╪¿╪»┘ç┌⌐╪º╪▒'] != null ? v['╪¿╪»┘ç┌⌐╪º╪▒'] : v.debit);
+      }
+    });
+
+    return {
+      accountCount: Array.isArray(codes) ? codes.length : 0,
+      voucherCount: allV.length,
+      tempCount: temp.length,
+      postedCount: posted.length,
+      tempDebit, tempCredit, postedDebit, postedCredit, totalDebit, totalCredit,
+      tempDebitFormatted: this.formatNumber(tempDebit),
+      tempCreditFormatted: this.formatNumber(tempCredit),
+      postedDebitFormatted: this.formatNumber(postedDebit),
+      totalDebitFormatted: this.formatNumber(totalDebit),
+      totalCreditFormatted: this.formatNumber(totalCredit),
+      expenseFromVouchers: expenseFromVouchers,
+      expenseFromVouchersFormatted: this.formatNumber(expenseFromVouchers)
+    };
+  }
+
   async process(message) {
     const { intent, originalRequest } = message.payload || {};
 
@@ -34,15 +108,17 @@ class ReportAgent extends BaseAgent {
     const bank = this.loadBank();
     const cash = this.loadCash();
 
-    const totalExpense = expenses.total;
     const totalIncome = sales.total;
-    const net = totalIncome - totalExpense;
     const liquidity = bank.balance + cash.balance;
+    const acct = this.summarizeAccounting();
+    // REPORT_AGENT_EXPENSE_ALIGN_V1
+    const totalExpense = (Number(expenses.total) > 0) ? Number(expenses.total) : Number(acct.expenseFromVouchers || 0);
+    const net = totalIncome - totalExpense;
 
     return {
       action: intent || 'report_financial',
       status: 'generated',
-      period: 'دوره جاری',
+      period: '╪»┘ê╪▒┘ç ╪¼╪º╪▒█î',
       summary: {
         totalIncome,
         totalExpense,
@@ -52,6 +128,19 @@ class ReportAgent extends BaseAgent {
         cashBalance: cash.balance,
         liquidity,
         expenseCount: expenses.count,
+        accountCount: acct.accountCount,
+        accountingExpenseFromVouchers: acct.expenseFromVouchers,
+        accountingExpenseFromVouchersFormatted: acct.expenseFromVouchersFormatted,
+        voucherCount: acct.voucherCount,
+        tempCount: acct.tempCount,
+        postedCount: acct.postedCount,
+        accountingTempDebit: acct.tempDebit,
+        accountingTempCredit: acct.tempCredit,
+        accountingPostedDebit: acct.postedDebit,
+        accountingTotalDebit: acct.totalDebit,
+        accountingTotalCredit: acct.totalCredit,
+        accountingTempDebitFormatted: acct.tempDebitFormatted,
+        accountingTotalDebitFormatted: acct.totalDebitFormatted,
         invoiceCount: sales.count,
         incomeFormatted: this.formatNumber(totalIncome),
         expenseFormatted: this.formatNumber(totalExpense),
@@ -62,14 +151,15 @@ class ReportAgent extends BaseAgent {
       recentExpenses: expenses.items.slice(0, 5),
       recentInvoices: sales.items.slice(0, 5),
       message:
-        'گزارش مالی آماده شد. درآمد (فروش): ' +
+        '┌»╪▓╪º╪▒╪┤ ┘à╪º┘ä█î ╪ó┘à╪º╪»┘ç ╪┤╪». ╪»╪▒╪ó┘à╪» (┘ü╪▒┘ê╪┤): ' +
         this.formatNumber(totalIncome) +
-        ' | هزینه: ' +
+        ' | ┘ç╪▓█î┘å┘ç: ' +
         this.formatNumber(totalExpense) +
-        ' | سود تقریبی: ' +
+        ' | ╪│┘ê╪» ╪¬┘é╪▒█î╪¿█î: ' +
         this.formatNumber(net) +
-        ' | نقدینگی: ' +
-        this.formatNumber(liquidity),
+        ' | ┘å┘é╪»█î┘å┌»█î: ' +
+        this.formatNumber(liquidity) +
+        ' | ╪¡╪│╪º╪¿╪»╪º╪▒█î: ' + acct.accountCount + ' ╪¡╪│╪º╪¿╪î ' + acct.voucherCount + ' ╪│┘å╪» (' + acct.tempCount + ' ┘à┘ê┘é╪¬ / ' + acct.postedCount + ' ┘é╪╖╪╣█î) | ╪¿╪»┘ç┌⌐╪º╪▒ ┘à┘ê┘é╪¬: ' + acct.tempDebitFormatted + ' | ╪¿╪»┘ç┌⌐╪º╪▒ ┌⌐┘ä: ' + acct.totalDebitFormatted + ' | ╪¿╪│╪¬╪º┘å┌⌐╪º╪▒ ┌⌐┘ä: ' + acct.totalCreditFormatted,
       details: {
         sources: {
           expenses: path.join(this.dataDir, 'orchestrator-expenses.json'),
@@ -78,7 +168,7 @@ class ReportAgent extends BaseAgent {
           bank: path.join(this.dataDir, 'bank.json'),
           cashbox: path.join(this.dataDir, 'cashbox.json')
         },
-        note: 'درآمد از فاکتورهای sales، هزینه از orchestrator-expenses، نقدینگی از بانک+صندوق.',
+        note: '╪»╪▒╪ó┘à╪» ╪º╪▓ ┘ü╪º┌⌐╪¬┘ê╪▒┘ç╪º█î sales╪î ┘ç╪▓█î┘å┘ç ╪º╪▓ orchestrator-expenses╪î ┘å┘é╪»█î┘å┌»█î ╪º╪▓ ╪¿╪º┘å┌⌐+╪╡┘å╪»┘ê┘é.',
         originalRequest: originalRequest || ''
       }
     };
@@ -109,10 +199,10 @@ class ReportAgent extends BaseAgent {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
       const inv = ((((raw || {}).payload || {}).stores || {}).inv || []).filter(x => x && !x.deleted);
       const items = inv.map(r => ({
-        number: r['شماره'] || r.id,
-        amount: this.parseAmount(r['مبلغ']),
-        customer: r['مشتری'] || '',
-        status: r['وضعیت'] || ''
+        number: r['╪┤┘à╪º╪▒┘ç'] || r.id,
+        amount: this.parseAmount(r['┘à╪¿┘ä╪║']),
+        customer: r['┘à╪┤╪¬╪▒█î'] || '',
+        status: r['┘ê╪╢╪╣█î╪¬'] || ''
       }));
       const total = items.reduce((s, i) => s + i.amount, 0);
       return { total, count: items.length, items };
@@ -128,7 +218,7 @@ class ReportAgent extends BaseAgent {
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
       const stores = ((raw || {}).payload || {}).stores || {};
       const rows = (stores.prec && stores.prec.length ? stores.prec : stores.po || []).filter(x => x && !x.deleted);
-      const total = rows.reduce((s, r) => s + this.parseAmount(r['مبلغ']), 0);
+      const total = rows.reduce((s, r) => s + this.parseAmount(r['┘à╪¿┘ä╪║']), 0);
       return { total };
     } catch (_) {
       return { total: 0 };
@@ -143,12 +233,12 @@ class ReportAgent extends BaseAgent {
       const stores = ((raw || {}).payload || {}).stores || {};
       let opening = 0;
       for (const b of stores.banks || []) {
-        if (b && !b.deleted) opening += this.parseAmount(b['مانده اولیه']);
+        if (b && !b.deleted) opening += this.parseAmount(b['┘à╪º┘å╪»┘ç ╪º┘ê┘ä█î┘ç']);
       }
       let recv = 0;
       let pay = 0;
-      for (const r of stores.recv || []) if (r && !r.deleted) recv += this.parseAmount(r['مبلغ']);
-      for (const p of stores.pay || []) if (p && !p.deleted) pay += this.parseAmount(p['مبلغ']);
+      for (const r of stores.recv || []) if (r && !r.deleted) recv += this.parseAmount(r['┘à╪¿┘ä╪║']);
+      for (const p of stores.pay || []) if (p && !p.deleted) pay += this.parseAmount(p['┘à╪¿┘ä╪║']);
       return { balance: opening + recv - pay };
     } catch (_) {
       return { balance: 0 };
@@ -163,12 +253,12 @@ class ReportAgent extends BaseAgent {
       const stores = ((raw || {}).payload || {}).stores || {};
       let opening = 0;
       for (const f of stores.funds || []) {
-        if (f && !f.deleted) opening += this.parseAmount(f['مانده اولیه']);
+        if (f && !f.deleted) opening += this.parseAmount(f['┘à╪º┘å╪»┘ç ╪º┘ê┘ä█î┘ç']);
       }
       let cin = 0;
       let cout = 0;
-      for (const r of stores.cin || []) if (r && !r.deleted) cin += this.parseAmount(r['مبلغ']);
-      for (const o of stores.cout || []) if (o && !o.deleted) cout += this.parseAmount(o['مبلغ']);
+      for (const r of stores.cin || []) if (r && !r.deleted) cin += this.parseAmount(r['┘à╪¿┘ä╪║']);
+      for (const o of stores.cout || []) if (o && !o.deleted) cout += this.parseAmount(o['┘à╪¿┘ä╪║']);
       return { balance: opening + cin - cout };
     } catch (_) {
       return { balance: 0 };
@@ -178,7 +268,7 @@ class ReportAgent extends BaseAgent {
   parseAmount(v) {
     if (typeof v === 'number') return v;
     const s = String(v || '')
-      .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+      .replace(/[█░-█╣]/g, d => '█░█▒█▓█│█┤█╡█╢█╖█╕█╣'.indexOf(d))
       .replace(/,/g, '')
       .replace(/[^\d.-]/g, '');
     const n = parseFloat(s);
@@ -191,3 +281,4 @@ class ReportAgent extends BaseAgent {
 }
 
 module.exports = ReportAgent;
+
