@@ -25,6 +25,80 @@ class ReportAgent extends BaseAgent {
       candidates[0];
   }
 
+  // REPORT_AGENT_ENGINE_SUMMARY_V2
+  loadAccountingModule() {
+    try {
+      const file = path.join(this.dataDir, 'accounting.json');
+      if (!fs.existsSync(file)) return null;
+      let raw = fs.readFileSync(file, 'utf8');
+      if (raw && raw.charCodeAt(0) === 0xFEFF) raw = raw.slice(1);
+      return JSON.parse(raw);
+    } catch (_) { return null; }
+  }
+
+  _num(v) {
+    if (typeof v === 'number') return v;
+    const s = String(v != null ? v : '')
+      .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+      .replace(/,/g, '')
+      .replace(/[^\d.-]/g, '');
+    const n = parseFloat(s);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  summarizeAccounting() {
+    const mod = this.loadAccountingModule();
+    const stores = (mod && mod.payload && mod.payload.stores) || (mod && mod.stores) || {};
+    const codes = stores.code || stores.account || [];
+    const allV = (stores.voucher || []).filter(v => v && !v.deleted);
+    const isTemp = v => (v['وضعیت'] === 'موقت' || v.status === 'temp' || v.status === 'draft');
+    const isPosted = v => (v['وضعیت'] === 'قطعی' || v.status === 'posted');
+    const temp = allV.filter(isTemp);
+    const posted = allV.filter(isPosted);
+    const sumDebit = arr => arr.reduce((s, v) => s + this._num(v['بدهکار'] != null ? v['بدهکار'] : v.debit), 0);
+    const sumCredit = arr => arr.reduce((s, v) => s + this._num(v['بستانکار'] != null ? v['بستانکار'] : v.credit), 0);
+    const tempDebit = sumDebit(temp);
+    const tempCredit = sumCredit(temp);
+    const postedDebit = sumDebit(posted);
+    const postedCredit = sumCredit(posted);
+    const totalDebit = sumDebit(allV);
+    const totalCredit = sumCredit(allV);
+        // REPORT_AGENT_EXPENSE_ALIGN_V1
+    let expenseFromVouchers = 0;
+    allV.forEach((v) => {
+      const desc = String(v['شرح'] || v.description || '');
+      const src0 = String(v.source || '');
+      const rows = v['ردیف‌ها'] || v.lines || [];
+      let isExp = /هزینه|expense/i.test(desc) || /expense|accounting-agent/i.test(src0);
+      let rowDebit = 0;
+      if (Array.isArray(rows)) {
+        for (const r of rows) {
+          const code = String((r && (r.code || r['کد'] || '')) || '');
+          const d = this._num(r && (r.debit != null ? r.debit : r['بدهکار']));
+          if (/^61/.test(code)) { isExp = true; rowDebit += d; }
+        }
+      }
+      if (isExp) {
+        expenseFromVouchers += rowDebit > 0 ? rowDebit : this._num(v['بدهکار'] != null ? v['بدهکار'] : v.debit);
+      }
+    });
+
+    return {
+      accountCount: Array.isArray(codes) ? codes.length : 0,
+      voucherCount: allV.length,
+      tempCount: temp.length,
+      postedCount: posted.length,
+      tempDebit, tempCredit, postedDebit, postedCredit, totalDebit, totalCredit,
+      tempDebitFormatted: this.formatNumber(tempDebit),
+      tempCreditFormatted: this.formatNumber(tempCredit),
+      postedDebitFormatted: this.formatNumber(postedDebit),
+      totalDebitFormatted: this.formatNumber(totalDebit),
+      totalCreditFormatted: this.formatNumber(totalCredit),
+      expenseFromVouchers: expenseFromVouchers,
+      expenseFromVouchersFormatted: this.formatNumber(expenseFromVouchers)
+    };
+  }
+
   async process(message) {
     const { intent, originalRequest } = message.payload || {};
 
@@ -34,10 +108,12 @@ class ReportAgent extends BaseAgent {
     const bank = this.loadBank();
     const cash = this.loadCash();
 
-    const totalExpense = expenses.total;
     const totalIncome = sales.total;
-    const net = totalIncome - totalExpense;
     const liquidity = bank.balance + cash.balance;
+    const acct = this.summarizeAccounting();
+    // REPORT_AGENT_EXPENSE_ALIGN_V1
+    const totalExpense = (Number(expenses.total) > 0) ? Number(expenses.total) : Number(acct.expenseFromVouchers || 0);
+    const net = totalIncome - totalExpense;
 
     return {
       action: intent || 'report_financial',
@@ -52,6 +128,19 @@ class ReportAgent extends BaseAgent {
         cashBalance: cash.balance,
         liquidity,
         expenseCount: expenses.count,
+        accountCount: acct.accountCount,
+        accountingExpenseFromVouchers: acct.expenseFromVouchers,
+        accountingExpenseFromVouchersFormatted: acct.expenseFromVouchersFormatted,
+        voucherCount: acct.voucherCount,
+        tempCount: acct.tempCount,
+        postedCount: acct.postedCount,
+        accountingTempDebit: acct.tempDebit,
+        accountingTempCredit: acct.tempCredit,
+        accountingPostedDebit: acct.postedDebit,
+        accountingTotalDebit: acct.totalDebit,
+        accountingTotalCredit: acct.totalCredit,
+        accountingTempDebitFormatted: acct.tempDebitFormatted,
+        accountingTotalDebitFormatted: acct.totalDebitFormatted,
         invoiceCount: sales.count,
         incomeFormatted: this.formatNumber(totalIncome),
         expenseFormatted: this.formatNumber(totalExpense),
@@ -69,7 +158,8 @@ class ReportAgent extends BaseAgent {
         ' | سود تقریبی: ' +
         this.formatNumber(net) +
         ' | نقدینگی: ' +
-        this.formatNumber(liquidity),
+        this.formatNumber(liquidity) +
+        ' | حسابداری: ' + acct.accountCount + ' حساب، ' + acct.voucherCount + ' سند (' + acct.tempCount + ' موقت / ' + acct.postedCount + ' قطعی) | بدهکار موقت: ' + acct.tempDebitFormatted + ' | بدهکار کل: ' + acct.totalDebitFormatted + ' | بستانکار کل: ' + acct.totalCreditFormatted,
       details: {
         sources: {
           expenses: path.join(this.dataDir, 'orchestrator-expenses.json'),
@@ -191,3 +281,4 @@ class ReportAgent extends BaseAgent {
 }
 
 module.exports = ReportAgent;
+
